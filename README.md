@@ -2,6 +2,8 @@
 
 面向汽车电子技术专业学习的交互式 Three.js 3D 教学、物理仿真与实车排故实训平台（V2.0）。
 
+> 🌐 **在线体验（GitHub Pages）**：https://eason66655.github.io/auto-electronics-3d-lab/
+
 ## 五大核心模块
 
 | 模块 | 内容 | 核心交互与物理仿真 |
