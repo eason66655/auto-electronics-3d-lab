@@ -109,6 +109,9 @@ export class PowerLabController {
     this.engine.setLabelsVisible(false);
     this.engine.setTestPointsVisible(false);
     this.setOpenTool(null);
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      this.rootEl.querySelector('#pw-panel-left')?.classList.add('collapsed');
+    }
   }
 
   public setActive(active: boolean): void {
@@ -287,6 +290,9 @@ export class PowerLabController {
     this.renderPartList();
     this.renderInspector(partId);
     if (partId) {
+      if (window.matchMedia('(max-width: 860px)').matches) {
+        this.rootEl.querySelector('#pw-panel-left')?.classList.add('collapsed');
+      }
       this.setOpenTool('inspector');
     }
   }
@@ -434,7 +440,13 @@ export class PowerLabController {
     this.syncDockControls();
     this.renderWorkOrderList();
     this.renderFaultInjector();
-    this.setOpenTool('dmm');
+    const isMobile = window.matchMedia('(max-width: 860px)').matches;
+    if (isMobile) {
+      this.rootEl.querySelector('#pw-panel-left')?.classList.add('collapsed');
+      this.setOpenTool(null);
+    } else {
+      this.setOpenTool('dmm');
+    }
     this.renderWorkOrderHud();
   }
 

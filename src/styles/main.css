@@ -36,14 +36,44 @@ body,
 #app {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: var(--bg-deep);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 12.5px;
-  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+.sys-tab,
+.inst-pill,
+.seg-btn,
+.part-row-compact,
+.lib-tile,
+.tree-item {
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+canvas {
+  touch-action: none;
+}
+
+@media (pointer: coarse) {
+  input[type='text'],
+  input[type='search'],
+  input[type='number'],
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 #app {
@@ -2810,4 +2840,204 @@ input[type='range']:disabled {
   padding: 1px 5px;
   border-radius: 4px;
   background: rgba(148, 163, 184, 0.12);
+}
+
+/* ================= MOBILE-NATIVE RESPONSIVE STUDIO (<= 860px) ================= */
+@media (max-width: 860px) {
+  .lab-header {
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    column-gap: 8px;
+    padding: max(6px, env(safe-area-inset-top, 0px)) 10px 7px;
+  }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-mark {
+    width: 26px;
+    height: 26px;
+    border-radius: 7px;
+  }
+
+  .brand-text h1 {
+    font-size: 11.5px;
+    letter-spacing: 0;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .header-actions {
+    gap: 4px;
+  }
+
+  .hdr-btn {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+
+  .system-tabs {
+    order: 3;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: flex-start;
+  }
+
+  .system-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sys-tab {
+    flex-shrink: 0;
+    padding: 5px 9px;
+    font-size: 11.2px;
+  }
+
+  /* Left Drawers: compact top-left button when collapsed, crisp overlay drawer when open */
+  .panel-left,
+  .cl-drawer-left,
+  .pw-drawer-left {
+    left: 8px !important;
+    top: 8px !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    width: min(82vw, 276px) !important;
+    z-index: 34 !important;
+    overscroll-behavior: contain;
+  }
+
+  .panel-left.collapsed {
+    width: 40px !important;
+    height: 40px !important;
+    bottom: auto !important;
+  }
+
+  .panel-left.collapsed .panel-header {
+    padding: 7px;
+    justify-content: center;
+    border-bottom: none;
+  }
+
+  .cl-drawer-left.collapsed,
+  .pw-drawer-left.collapsed {
+    width: 40px !important;
+    height: 40px !important;
+    bottom: auto !important;
+  }
+
+  /* Top-right floating tool pill bar: sits cleanly beside the collapsed 40px left drawer button */
+  .cl-inst-launcher {
+    left: 56px;
+    right: 8px;
+    top: 8px;
+    max-width: calc(100% - 64px);
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    justify-content: flex-start;
+    padding: 3px;
+    gap: 3px;
+  }
+
+  .cl-inst-launcher::-webkit-scrollbar {
+    display: none;
+  }
+
+  .inst-pill {
+    padding: 5px 8px;
+    font-size: 11px;
+  }
+
+  /* Floating Tool Sheets & Module 01 Inspector: full-width mobile overlay cards */
+  .cl-floating-tool {
+    left: 8px !important;
+    right: 8px !important;
+    top: 54px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: calc(100% - 122px - env(safe-area-inset-bottom, 0px)) !important;
+    z-index: 32 !important;
+  }
+
+  .tool-sheet.tool-scroll,
+  .cl-scroll-list,
+  .inspector-body,
+  .component-tree {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .panel-right {
+    left: 8px !important;
+    right: 8px !important;
+    top: 56px !important;
+    bottom: calc(64px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+    z-index: 32 !important;
+  }
+
+  /* Work-Order HUDs: clean full-width top card below launcher bar */
+  .challenge-hud,
+  #pw-wo-hud,
+  #ch-wo-hud,
+  #cn-wo-hud {
+    left: 8px !important;
+    right: 8px !important;
+    top: 54px !important;
+    transform: none !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    max-height: calc(52dvh);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    z-index: 30 !important;
+  }
+
+  /* Bottom Floating Control Dock: horizontal swipeable touch bar above home indicator */
+  .control-dock,
+  .cl-dock,
+  .pw-dock,
+  .ch-dock {
+    left: 8px !important;
+    right: 8px !important;
+    transform: none !important;
+    width: auto !important;
+    max-width: none !important;
+    bottom: calc(8px + env(safe-area-inset-bottom, 0px)) !important;
+    padding: 6px 10px !important;
+    gap: 8px !important;
+    justify-content: flex-start;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .control-dock > *,
+  .dock-row {
+    flex-shrink: 0;
+  }
+
+  /* Module 01 Floating Scope on Mobile */
+  .scope-widget {
+    left: 8px !important;
+    right: 8px !important;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
+    width: auto !important;
+  }
+
+  #scope-canvas {
+    width: 100% !important;
+    height: auto !important;
+  }
+
+  .cl-quick-bar {
+    display: none !important;
+  }
 }

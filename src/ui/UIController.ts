@@ -76,6 +76,12 @@ export class UIController {
     this.renderSystemOverview();
     this.bindControls();
 
+    // Auto-collapse left drawer on phones so the 3D engine gets 100% of the screen!
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      document.getElementById('panel-left')?.classList.add('collapsed');
+      this.btnCollapseLeft.textContent = '▶';
+    }
+
     // Update live telemetry & oscilloscope in animation loop
     this.engine.addFrameHook((_dt, elapsed) => {
       if (this.scopeOn) this.scope.draw(this.ems.telemetry);
@@ -101,6 +107,10 @@ export class UIController {
 
     const part = this.engine.getPart(partId);
     if (!part) return;
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      document.getElementById('panel-left')?.classList.add('collapsed');
+      this.btnCollapseLeft.textContent = '▶';
+    }
     rightPanel?.classList.remove('hidden');
     this.renderPartInspector(partId);
   }

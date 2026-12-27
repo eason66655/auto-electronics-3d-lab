@@ -102,6 +102,9 @@ export class CanLabController {
     this.engine.setTestPointsVisible(false);
     this.syncDockControls();
     this.setOpenTool(null);
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      this.rootEl.querySelector('#cn-panel-left')?.classList.add('collapsed');
+    }
   }
 
   public setActive(active: boolean): void {
@@ -271,7 +274,12 @@ export class CanLabController {
   private handleSelectPart(partId: CanNodeId | null): void {
     this.renderPartList();
     this.renderInspector(partId);
-    if (partId) this.setOpenTool('inspector');
+    if (partId) {
+      if (window.matchMedia('(max-width: 860px)').matches) {
+        this.rootEl.querySelector('#cn-panel-left')?.classList.add('collapsed');
+      }
+      this.setOpenTool('inspector');
+    }
   }
 
   private renderInspector(partId: CanNodeId | null): void {
@@ -404,7 +412,13 @@ export class CanLabController {
     this.syncDockControls();
     this.renderWorkOrderList();
     this.renderFaultInjector();
-    this.setOpenTool('dmm');
+    const isMobile = window.matchMedia('(max-width: 860px)').matches;
+    if (isMobile) {
+      this.rootEl.querySelector('#cn-panel-left')?.classList.add('collapsed');
+      this.setOpenTool(null);
+    } else {
+      this.setOpenTool('dmm');
+    }
     this.renderWorkOrderHud();
   }
 

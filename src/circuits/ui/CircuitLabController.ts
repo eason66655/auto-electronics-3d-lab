@@ -208,6 +208,9 @@ export class CircuitLabController {
     // Start on Experiment 01 with unobstructed 3D workbench (1-click tools top-right)!
     this.loadExperiment(EXPERIMENTS_CATALOG[0], true);
     this.setOpenTool(null);
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      this.rootEl.querySelector('#cl-panel-left')?.classList.add('collapsed');
+    }
   }
 
   public setActive(active: boolean): void {

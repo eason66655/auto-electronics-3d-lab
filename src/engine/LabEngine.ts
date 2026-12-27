@@ -585,6 +585,7 @@ export class LabEngine {
   }
 
   public start(): void {
+    this.onResize();
     this.lastTime = performance.now();
     const tick = (now: number) => {
       this.animationFrameId = requestAnimationFrame(tick);
@@ -689,7 +690,9 @@ export class LabEngine {
   private readonly onResize = (): void => {
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
-    this.camera.aspect = width / height;
+    const aspect = width / height;
+    this.camera.aspect = aspect;
+    this.camera.fov = aspect < 1 ? Math.min(66, 42 / Math.max(0.62, aspect)) : 42;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     this.labelRenderer.setSize(width, height);
