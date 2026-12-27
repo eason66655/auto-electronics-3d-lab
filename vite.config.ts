@@ -7,6 +7,7 @@ if (process.cwd() !== realRoot) {
 }
 
 export default defineConfig({
+  base: './',
   root: realRoot,
   server: {
     host: '127.0.0.1',
