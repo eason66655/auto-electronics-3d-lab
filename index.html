@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>汽车电子技术 3D 数字实验室 | Auto-Electronics 3D Lab</title>
+  </head>
+  <body>
+    <div id="app">
+      <!-- Top Industrial Header Bar -->
+      <header class="lab-header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="4" stroke="#38bdf8" stroke-width="1.6"/>
+              <path d="M7 12h3l2-5 2 10 2-5h1" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>汽车电子技术 3D 数字实验室</h1>
+            <span class="brand-sub">AUTOMOTIVE ELECTRONICS DIGITAL BENCH · V2.0</span>
+          </div>
+        </div>
+
+        <nav class="system-tabs" id="system-tabs" aria-label="电子系统切换">
+          <button class="sys-tab active" data-system="ems">
+            <span class="tab-idx">01</span>
+            <span>发动机电控</span>
+            <span class="status-dot live" title="已就绪"></span>
+          </button>
+          <button class="sys-tab" data-system="power">
+            <span class="tab-idx">02</span>
+            <span>电源系统</span>
+            <span class="status-dot live" title="已就绪"></span>
+          </button>
+          <button class="sys-tab" data-system="chassis">
+            <span class="tab-idx">03</span>
+            <span>底盘电控</span>
+            <span class="status-dot live" title="已就绪"></span>
+          </button>
+          <button class="sys-tab" data-system="circuits">
+            <span class="tab-idx">04</span>
+            <span>电子电路实验台</span>
+            <span class="status-dot live" title="已就绪"></span>
+          </button>
+          <button class="sys-tab" data-system="canbus">
+            <span class="tab-idx">05</span>
+            <span>CAN总线</span>
+            <span class="status-dot live" title="已就绪"></span>
+          </button>
+        </nav>
+
+        <div class="header-actions">
+          <button class="hdr-btn" id="btn-toggle-labels" title="切换 3D 零件标注" data-active="false">
+            <span class="dot"></span> 标注
+          </button>
+          <button class="hdr-btn" id="btn-toggle-scope" title="切换 ECU 实时示波器" data-active="false">
+            <span class="dot"></span> 示波器
+          </button>
+          <button class="hdr-btn" id="btn-reset-view" title="重置相机与视图">
+            重置视角
+          </button>
+        </div>
+      </header>
+
+      <!-- Main 3D Viewport & Floating Engineering Panels -->
+      <main class="lab-workspace">
+        <div id="viewport-container" class="viewport-container">
+          <div id="label-layer" class="label-layer"></div>
+          <div id="hover-tooltip" class="hover-tooltip hidden"></div>
+        </div>
+
+        <!-- Left Sidebar: Component Hierarchy & Visibility -->
+        <aside class="panel panel-left" id="panel-left">
+          <div class="panel-header">
+            <div>
+              <h2>系统零部件清单</h2>
+              <p class="panel-subtitle">直列四缸 DOHC 电控台架 (1-3-4-2)</p>
+            </div>
+            <button class="icon-btn" id="btn-collapse-left" title="收起/展开清单">◀</button>
+          </div>
+
+          <div class="quick-filter-row">
+            <button class="chip-btn active" data-filter="all">全部显示</button>
+            <button class="chip-btn" data-filter="electronics">纯电控</button>
+            <button class="chip-btn" data-filter="sensors">传感器</button>
+            <button class="chip-btn" data-filter="actuators">执行器</button>
+          </div>
+
+          <div class="component-tree" id="component-tree"></div>
+
+          <!-- Legend for signal colors -->
+          <div class="signal-legend">
+            <div class="legend-title">实时电信号图例</div>
+            <div class="legend-items">
+              <span class="legend-item"><i class="swatch swatch-sensor"></i>传感器输入 (CKP/CMP/MAF/TPS/O₂)</span>
+              <span class="legend-item"><i class="swatch swatch-inject"></i>喷油 PWM 驱动 (12V)</span>
+              <span class="legend-item"><i class="swatch swatch-ignite"></i>点火初级触发 / 高压跳火</span>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Right Sidebar: Engineering Inspector & Diagnostics (Opens cleanly when a part is selected) -->
+        <aside class="panel panel-right hidden" id="panel-right">
+          <div class="panel-header">
+            <div>
+              <h2 id="inspector-title">发动机电子控制系统</h2>
+              <p class="panel-subtitle" id="inspector-en">Engine Management System (EMS)</p>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px">
+              <span class="cat-badge" id="inspector-badge">系统总览</span>
+              <button class="icon-btn" id="btn-close-right" title="收起详情栏">✕</button>
+            </div>
+          </div>
+
+          <div class="inspector-actions" id="inspector-actions">
+            <button class="action-btn primary" id="btn-isolate-part" disabled>单独查看</button>
+            <button class="action-btn" id="btn-xray-part" disabled>外壳透视</button>
+            <button class="action-btn" id="btn-focus-part" disabled>聚焦视角</button>
+          </div>
+
+          <!-- Local internal explode control when inspecting a single part -->
+          <div class="local-explode-box hidden" id="local-explode-box">
+            <div class="slider-label-row">
+              <span>内部结构拆解</span>
+              <strong id="local-explode-val">0%</strong>
+            </div>
+            <input type="range" id="local-explode-slider" min="0" max="100" value="0" />
+          </div>
+
+          <div class="inspector-body" id="inspector-body">
+            <!-- Dynamically populated -->
+          </div>
+        </aside>
+
+        <!-- Bottom Engineering Control Dock -->
+        <section class="control-dock" id="control-dock">
+          <!-- Explode Control -->
+          <div class="dock-group">
+            <div class="dock-label">
+              <span>爆炸视图</span>
+              <strong id="explode-value">0%</strong>
+            </div>
+            <div class="dock-row">
+              <input type="range" id="explode-slider" min="0" max="100" value="0" />
+              <div class="mini-seg">
+                <button class="seg-btn active" data-explode="0">装配</button>
+                <button class="seg-btn" data-explode="55">总成</button>
+                <button class="seg-btn" data-explode="100">全拆</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <!-- Section Clipping Control -->
+          <div class="dock-group">
+            <div class="dock-label">
+              <span>剖切视图</span>
+              <strong id="clip-value">关闭</strong>
+            </div>
+            <div class="dock-row">
+              <div class="mini-seg" id="clip-axis-group">
+                <button class="seg-btn active" data-clip-axis="off">关</button>
+                <button class="seg-btn" data-clip-axis="x">X纵</button>
+                <button class="seg-btn" data-clip-axis="y">Y横</button>
+                <button class="seg-btn" data-clip-axis="z">Z侧</button>
+              </div>
+              <input type="range" id="clip-slider" min="-100" max="100" value="0" disabled />
+              <button class="seg-btn" id="btn-clip-flip" title="反转剖切方向" disabled>反转</button>
+            </div>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <!-- Signal & Engine Simulation Control -->
+          <div class="dock-group">
+            <div class="dock-label">
+              <span>工况与信号模拟</span>
+              <strong id="rpm-display">850 RPM</strong>
+            </div>
+            <div class="dock-row">
+              <button class="play-btn active" id="btn-sim-play" title="暂停/播放模拟">⏸ 运行</button>
+              <button class="seg-btn active" id="btn-signal-flow" title="开关电流/信号粒子">信号流</button>
+              <div class="mini-seg" id="rpm-mode-group">
+                <button class="seg-btn" data-rpm="slow">慢放</button>
+                <button class="seg-btn active" data-rpm="idle">怠速</button>
+                <button class="seg-btn" data-rpm="cruise">巡航</button>
+                <button class="seg-btn" data-rpm="wot">全负荷</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="dock-divider"></div>
+
+          <!-- Camera Viewpoints -->
+          <div class="dock-group compact">
+            <div class="dock-label"><span>工程视角</span></div>
+            <div class="mini-seg" id="camera-preset-group">
+              <button class="seg-btn active" data-cam="iso">轴测</button>
+              <button class="seg-btn" data-cam="intake">进气侧</button>
+              <button class="seg-btn" data-cam="exhaust">排气侧</button>
+              <button class="seg-btn" data-cam="top">俯视</button>
+              <button class="seg-btn" data-cam="timing">正时端</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Live Oscilloscope Floating Telemetry Widget (1-click toggle in header) -->
+        <section class="scope-widget hidden" id="scope-widget">
+          <div class="scope-header">
+            <span class="scope-title">ECU 实时示波器 · 4CH</span>
+            <span class="scope-meta" id="scope-phase">缸1 进气 · 曲轴 0°</span>
+          </div>
+          <canvas id="scope-canvas" width="320" height="128"></canvas>
+          <div class="scope-channels">
+            <span class="ch ch-ckp">CH1 CKP 60-2</span>
+            <span class="ch ch-cmp">CH2 CMP 相位</span>
+            <span class="ch ch-inj">CH3 INJ1 PWM</span>
+            <span class="ch ch-ign">CH4 IGN1 点火</span>
+          </div>
+        </section>
+
+        <!-- Isolate Banner -->
+        <div class="isolate-banner hidden" id="isolate-banner">
+          <span>当前处于单独拆解查看模式：<strong id="isolate-part-name"></strong></span>
+          <button class="banner-btn" id="btn-exit-isolate">返回整机台架 (ESC)</button>
+        </div>
+
+        <!-- Planned Module Overlay (Modules 2-3) -->
+        <div class="module-roadmap-overlay hidden" id="module-roadmap-overlay">
+          <div class="roadmap-card">
+            <div class="roadmap-tag">模块架构已预留 · 按阶段高质量交付</div>
+            <h2 id="roadmap-title">汽车电源系统</h2>
+            <p id="roadmap-desc"></p>
+            <div class="roadmap-grid" id="roadmap-parts"></div>
+            <div class="roadmap-footer">
+              <button class="action-btn primary" id="btn-return-ems">返回「01 发动机电控系统」3D 台架</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Module 02: 3D Automotive Power & Starting System Lab Workspace -->
+        <div class="power-lab-workspace hidden" id="power-lab-workspace"></div>
+
+        <!-- Module 03: 3D Automotive Chassis Electronics (ABS / ESC / EPS) Lab Workspace -->
+        <div class="chassis-lab-workspace hidden" id="chassis-lab-workspace"></div>
+
+        <!-- Module 04: 3D Interactive Electronic Circuit Lab Workspace -->
+        <div class="circuit-lab-workspace hidden" id="circuit-lab-workspace"></div>
+
+        <!-- Module 05: 3D High-Speed CAN Bus Diagnostics Lab Workspace -->
+        <div class="can-lab-workspace hidden" id="can-lab-workspace"></div>
+      </main>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

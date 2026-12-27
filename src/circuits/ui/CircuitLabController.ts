@@ -1,0 +1,1887 @@
+import { LabAudioEngine } from '../audio/LabAudioEngine';
+import {
+  CHALLENGES_CATALOG,
+  type LabChallenge,
+  type VerificationResult,
+} from '../catalog/challengesCatalog';
+import {
+  COMPONENT_CATALOG,
+  COMPONENT_LIST,
+  WIRE_COLORS,
+} from '../catalog/componentCatalog';
+import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog';
+import {
+  CircuitLabEngine,
+  type ProbeTargetSlot,
+  type RepairActionKind,
+} from '../scene/CircuitLabEngine';
+import { CircuitSolver } from '../solver/CircuitSolver';
+import { buildNetlist, endpointKey } from '../solver/NetlistBuilder';
+import type {
+  BenchPSUState,
+  CircuitDocument,
+  ComponentCategory,
+  ComponentType,
+  CurrentFlowMode,
+  ExperimentSpec,
+  MultimeterConfig,
+  MultimeterMode,
+  OscilloscopeConfig,
+  SignalGenState,
+  SimulationSnapshot,
+  WaveformType,
+  WireEndpoint,
+} from '../types';
+import { CircuitBenchOscilloscope } from './CircuitOscilloscope';
+import { getComponentSvgIcon } from './ComponentIcons';
+
+const STORAGE_KEY = 'autolab_3d_circuit_saved_v1';
+const CHALLENGE_STARS_KEY = 'autolab_3d_challenge_stars_v1';
+
+const REPLACEABLE_TYPES = new Set<ComponentType>([
+  'fuse',
+  'resistor',
+  'relay',
+  'diode',
+  'bulb',
+  'buzzer',
+  'switch',
+  'led',
+  'npn',
+  'pnp',
+  'nmos',
+  'pmos',
+  'capacitor',
+  'electrolytic_cap',
+]);
+
+type FloatingToolId = 'dmm' | 'scope' | 'psu' | 'gen' | 'diag' | 'manual';
+type ChallengeFilter = 'all' | '排故工单' | '动手搭线' | '综合挑战';
+
+/**
+ * 90%-Canvas Maker Studio Circuit Lab Controller (CRUMB 3D + Tinkercad + EveryCircuit UX):
+ * - Left compact floating drawer: Illustrated SVG Component Grid / 14 Experiments / 5 Challenges
+ * - Top-right on-demand Instrument Launcher Bar (floats ONLY the tool you open — no permanent wall!)
+ * - Contextual Floating Quick-Play Bar when clicking any 3D component or wire
+ * - Live Web Audio feedback (switch clicks, relay clacks, continuity beep, piezo buzzer, sparks)
+ */
+export class CircuitLabController {
+  private readonly rootEl: HTMLElement;
+  private readonly engine: CircuitLabEngine;
+  private readonly solver = new CircuitSolver();
+  private readonly scope: CircuitBenchOscilloscope;
+  private readonly audio = new LabAudioEngine();
+
+  private running = true;
+  private voltageHeatmap = false;
+  private labelsOn = true;
+  private lastSnap: SimulationSnapshot | null = null;
+  private activeExperiment: ExperimentSpec = EXPERIMENTS_CATALOG[0];
+  private activeChallenge: LabChallenge | null = null;
+  private challengeSolved = false;
+  private challengeAlreadyCelebrated = false;
+  private challengeHintsRevealed = 0;
+  private challengeHintsOpen = false;
+  private challengeHudCollapsed = false;
+  private challengeStartMs = 0;
+  private challengeElapsedSec = 0;
+  private challengeRepairCount = 0;
+  private challengeVerifyResult: VerificationResult | null = null;
+  private challengeFilter: ChallengeFilter = 'all';
+  private challengeStars: Record<string, number> = {};
+
+  private activeCategoryFilter: ComponentCategory | 'all' = 'all';
+  private searchQuery = '';
+  private openTool: FloatingToolId | null = null;
+
+  // Track previous relay states & hazard state for real audio SFX triggers
+  private readonly prevRelayStates = new Map<string, boolean>();
+  private readonly dmmHistory: number[] = [];
+
+  private readonly psu: BenchPSUState = {
+    enabled: true,
+    targetVoltage: 12.0,
+    currentLimit: 1.0,
+    actualVoltage: 0,
+    actualCurrent: 0,
+    inCurrentLimit: false,
+  };
+
+  private readonly sigGen: SignalGenState = {
+    enabled: true,
+    waveform: 'sine',
+    frequency: 2.0,
+    amplitude: 5.0,
+    dcOffset: 0.0,
+    dutyCycle: 50,
+  };
+
+  private readonly dmm: MultimeterConfig = {
+    mode: 'dcv',
+    redProbe: null,
+    blackProbe: null,
+  };
+
+  private readonly scopeCfg: OscilloscopeConfig = {
+    running: true,
+    timebaseMsPerDiv: 100,
+    ch1VPerDiv: 5,
+    ch2VPerDiv: 5,
+    ch1Probe: null,
+    ch2Probe: null,
+  };
+
+  private uiRefreshAccum = 0;
+
+  // DOM References
+  private readonly libListEl: HTMLElement;
+  private readonly expListEl: HTMLElement;
+  private readonly challengeListEl: HTMLElement;
+  private readonly quickBarEl: HTMLElement;
+  private readonly diagListEl: HTMLElement;
+  private readonly diagBadgeEl: HTMLElement;
+  private readonly manualBodyEl: HTMLElement;
+  private readonly hoverHintEl: HTMLElement;
+  private readonly challengeHudEl: HTMLElement;
+
+  private readonly dmmReadoutEl: HTMLElement;
+  private readonly dmmSubEl: HTMLElement;
+  private readonly dmmBeepEl: HTMLElement;
+  private readonly scopeStatsEl: HTMLElement;
+  private readonly psuReadoutEl: HTMLElement;
+  private readonly psuModeEl: HTMLElement;
+  private readonly probeBannerEl: HTMLElement;
+  private readonly wireBannerEl: HTMLElement;
+
+  constructor(rootEl: HTMLElement) {
+    this.rootEl = rootEl;
+    this.rootEl.innerHTML = this.buildMarkup();
+
+    const viewport = rootEl.querySelector<HTMLElement>('#circuit-viewport')!;
+    const labelLayer = rootEl.querySelector<HTMLElement>('#circuit-label-layer')!;
+
+    this.libListEl = rootEl.querySelector('#cl-library-list')!;
+    this.expListEl = rootEl.querySelector('#cl-exp-list')!;
+    this.challengeListEl = rootEl.querySelector('#cl-challenge-list')!;
+    this.quickBarEl = rootEl.querySelector('#cl-quick-bar')!;
+    this.diagListEl = rootEl.querySelector('#cl-diag-list')!;
+    this.diagBadgeEl = rootEl.querySelector('#cl-diag-count')!;
+    this.manualBodyEl = rootEl.querySelector('#cl-manual-body')!;
+    this.hoverHintEl = rootEl.querySelector('#cl-hover-hint')!;
+    this.challengeHudEl = rootEl.querySelector('#cl-challenge-hud')!;
+
+    this.dmmReadoutEl = rootEl.querySelector('#cl-dmm-readout')!;
+    this.dmmSubEl = rootEl.querySelector('#cl-dmm-sub')!;
+    this.dmmBeepEl = rootEl.querySelector('#cl-dmm-beep')!;
+    this.scopeStatsEl = rootEl.querySelector('#cl-scope-stats')!;
+    this.psuReadoutEl = rootEl.querySelector('#cl-psu-readout')!;
+    this.psuModeEl = rootEl.querySelector('#cl-psu-mode')!;
+    this.probeBannerEl = rootEl.querySelector('#cl-probe-banner')!;
+    this.wireBannerEl = rootEl.querySelector('#cl-wire-banner')!;
+
+    this.scope = new CircuitBenchOscilloscope(
+      rootEl.querySelector<HTMLCanvasElement>('#cl-scope-canvas')!
+    );
+
+    this.challengeStars = this.loadSavedStars();
+
+    this.engine = new CircuitLabEngine(viewport, labelLayer, {
+      onDocumentChanged: () => this.onDocumentChanged(),
+      onSelectionChanged: () => this.renderQuickBar(),
+      onProbeAttached: (slot, ep) => this.attachProbe(slot, ep),
+      onHoverHint: (text, x, y) => this.showHoverHint(text, x, y),
+      onQuickToggleComponent: (compId, forceState) => this.quickToggleComponent(compId, forceState),
+      onWireConnected: () => this.audio.playWireSnap(),
+      onTickSimulation: (dt) => this.tickSimulation(dt),
+      onHistoryChanged: (canUndo, canRedo) => this.syncUndoButtons(canUndo, canRedo),
+      onRepairAction: (kind) => this.recordRepairAction(kind),
+      onViewModeChanged: (isTopDown) => this.syncViewModeButton(isTopDown),
+      onWireModeChanged: (wireMode) => this.syncWireModeUi(wireMode),
+      onWiringStateChanged: (active, startLabel) => this.updateWiringBanner(active, startLabel),
+    });
+
+    this.renderLibrary();
+    this.renderExperimentList();
+    this.renderChallengeList();
+    this.bindUiEvents();
+
+    // Start on Experiment 01 with unobstructed 3D workbench (1-click tools top-right)!
+    this.loadExperiment(EXPERIMENTS_CATALOG[0], true);
+    this.setOpenTool(null);
+  }
+
+  public setActive(active: boolean): void {
+    this.rootEl.classList.toggle('hidden', !active);
+    this.engine.setActive(active);
+    if (!active) {
+      this.audio.setContinuityBeep(false);
+      this.audio.setPiezoBuzzer(0, 2200);
+    }
+  }
+
+  private buildMarkup(): string {
+    const wireSwatches = WIRE_COLORS.map(
+      (c, i) =>
+        `<button class="wire-swatch ${i === 0 ? 'active' : ''}" data-wire-color="${c.hex}" title="${c.name}" style="background:${c.hex}"></button>`
+    ).join('');
+
+    return `
+      <!-- FULL-BLEED 3D MAKER WORKBENCH CANVAS -->
+      <div class="cl-viewport-wrap" id="circuit-viewport">
+        <div class="label-layer" id="circuit-label-layer"></div>
+        <div class="hover-tooltip hidden" id="cl-hover-hint"></div>
+
+        <!-- Probe Attach Banner -->
+        <div class="isolate-banner hidden" id="cl-probe-banner">
+          <span id="cl-probe-banner-text">点击工作台引脚或面包板孔位放置探针</span>
+          <button class="banner-btn" id="cl-cancel-probe">取消 (ESC)</button>
+        </div>
+
+        <!-- Live Interactive Challenge Progress Banner -->
+        <div class="challenge-hud hidden" id="cl-challenge-hud"></div>
+      </div>
+
+      <!-- LEFT SLIM FLOATING DRAWER: Visual SVG Parts / 14 Experiments / 5 Challenges -->
+      <aside class="panel cl-drawer-left" id="cl-panel-left">
+        <div class="cl-tab-bar" id="cl-left-tabs">
+          <button class="cl-tab active" data-left-tab="library">元件库</button>
+          <button class="cl-tab" data-left-tab="experiments">14实训</button>
+          <button class="cl-tab" data-left-tab="challenges">12闯关</button>
+          <button class="panel-collapse-btn" id="cl-collapse-left" title="收起/展开元件抽屉">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+          </button>
+        </div>
+
+        <div class="cl-tab-pane active" data-left-pane="library">
+          <div class="cl-search-wrap">
+            <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+            <input type="text" id="cl-lib-search" placeholder="搜索灯泡、蜂鸣器、LED、555..." />
+          </div>
+          <div class="quick-filter-row" id="cl-cat-filters">
+            <button class="chip-btn active" data-cat="all">全部</button>
+            <button class="chip-btn" data-cat="basic">基础</button>
+            <button class="chip-btn" data-cat="semiconductor">半导</button>
+            <button class="chip-btn" data-cat="ic">IC</button>
+            <button class="chip-btn" data-cat="power">电源</button>
+          </div>
+          <div class="cl-scroll-list lib-tile-grid" id="cl-library-list"></div>
+        </div>
+
+        <div class="cl-tab-pane" data-left-pane="experiments">
+          <div class="cl-scroll-list" id="cl-exp-list"></div>
+        </div>
+
+        <div class="cl-tab-pane" data-left-pane="challenges">
+          <div class="cl-hint-strip" id="cl-ch-summary-strip">12道汽车电子排故工单与搭线挑战 · 提示默认隐藏</div>
+          <div class="quick-filter-row" id="cl-ch-filters">
+            <button class="chip-btn active" data-ch-filter="all">全部</button>
+            <button class="chip-btn" data-ch-filter="排故工单">排故</button>
+            <button class="chip-btn" data-ch-filter="动手搭线">搭线</button>
+            <button class="chip-btn" data-ch-filter="综合挑战">大考</button>
+          </div>
+          <div class="cl-scroll-list" id="cl-challenge-list"></div>
+        </div>
+      </aside>
+
+      <!-- TOP-RIGHT ON-DEMAND INSTRUMENT LAUNCHER BAR (Zero permanent wall blocking the 3D bench!) -->
+      <div class="cl-inst-launcher" id="cl-inst-launcher">
+        <button class="inst-pill active" data-open-tool="dmm"><i class="inst-led emerald"></i>万用表</button>
+        <button class="inst-pill" data-open-tool="scope"><i class="inst-led cyan"></i>示波器</button>
+        <button class="inst-pill" data-open-tool="psu"><i class="inst-led amber"></i>稳压电源</button>
+        <button class="inst-pill" data-open-tool="gen"><i class="inst-led violet"></i>信号源</button>
+        <button class="inst-pill" data-open-tool="diag">诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
+        <button class="inst-pill" data-open-tool="manual">实验手册</button>
+        <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
+        </button>
+      </div>
+
+      <!-- COMPACT FLOATING POPOVER CONTAINER FOR ACTIVE INSTRUMENT / DIAGNOSTICS / MANUAL -->
+      <div class="cl-floating-tool" id="cl-floating-tool">
+        <!-- 1. DMM -->
+        <section class="inst-card tool-sheet active" data-tool-sheet="dmm">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led emerald"></i>数字万用表 <small>DMM</small></span>
+            <span class="inst-beep hidden" id="cl-dmm-beep">导通 BEEP</span>
+            <button class="tool-close-btn" data-close-tool="dmm">✕</button>
+          </div>
+          <div class="dmm-lcd">
+            <div class="dmm-top-bar"><span>AUTO RANGE</span><span>TRUE RMS</span></div>
+            <div class="dmm-value" id="cl-dmm-readout">0.00 V</div>
+            <div class="dmm-sub" id="cl-dmm-sub">挂载红 (+) / 黑 (-) 表笔实时测量</div>
+          </div>
+          <div class="mini-seg cl-full-seg" id="cl-dmm-modes">
+            <button class="seg-btn active" data-dmm-mode="dcv">DC V</button>
+            <button class="seg-btn" data-dmm-mode="acv">AC V</button>
+            <button class="seg-btn" data-dmm-mode="dca">DC A</button>
+            <button class="seg-btn" data-dmm-mode="ohm">Ω 电阻</button>
+            <button class="seg-btn" data-dmm-mode="continuity">通断</button>
+          </div>
+          <div class="inst-btn-row">
+            <button class="action-btn probe-red" data-place-probe="dmmRed"><i class="jack-dot red"></i>红表笔</button>
+            <button class="action-btn probe-blk" data-place-probe="dmmBlack"><i class="jack-dot blk"></i>黑表笔</button>
+            <button class="action-btn" id="cl-dmm-gnd" title="黑表笔自动夹到电瓶负极/GND">搭铁</button>
+            <button class="action-btn" id="cl-dmm-clear">清除</button>
+          </div>
+        </section>
+
+        <!-- 2. 2CH Oscilloscope -->
+        <section class="inst-card tool-sheet" data-tool-sheet="scope">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led cyan"></i>双通道示波器 <small>2CH DSO</small></span>
+            <div class="dock-row">
+              <button class="seg-btn active" id="cl-scope-run">RUN</button>
+              <button class="tool-close-btn" data-close-tool="scope">✕</button>
+            </div>
+          </div>
+          <div class="scope-bezel">
+            <canvas id="cl-scope-canvas" width="340" height="160"></canvas>
+          </div>
+          <div class="scope-stats" id="cl-scope-stats">CH1: 未接入 · CH2: 未接入</div>
+          <div class="inst-grid-3">
+            <label>时基
+              <select id="cl-scope-tb">
+                <option value="5">5 ms/div</option>
+                <option value="20">20 ms/div</option>
+                <option value="50">50 ms/div</option>
+                <option value="100" selected>100 ms/div</option>
+                <option value="200">200 ms/div</option>
+                <option value="500">500 ms/div</option>
+              </select>
+            </label>
+            <label>CH1
+              <select id="cl-scope-v1">
+                <option value="1">1 V/div</option>
+                <option value="2">2 V/div</option>
+                <option value="5" selected>5 V/div</option>
+                <option value="10">10 V/div</option>
+              </select>
+            </label>
+            <label>CH2
+              <select id="cl-scope-v2">
+                <option value="1">1 V/div</option>
+                <option value="2">2 V/div</option>
+                <option value="5" selected>5 V/div</option>
+                <option value="10">10 V/div</option>
+              </select>
+            </label>
+          </div>
+          <div class="inst-btn-row">
+            <button class="action-btn probe-ch1" data-place-probe="scopeCh1"><i class="jack-dot ylw"></i>CH1 探针</button>
+            <button class="action-btn probe-ch2" data-place-probe="scopeCh2"><i class="jack-dot cyn"></i>CH2 探针</button>
+            <button class="action-btn" id="cl-scope-clear">清屏</button>
+          </div>
+        </section>
+
+        <!-- 3. Adjustable DC PSU -->
+        <section class="inst-card tool-sheet" data-tool-sheet="psu">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led amber"></i>直流稳压电源 <small>DC PSU</small></span>
+            <div class="dock-row">
+              <span class="psu-badge cv" id="cl-psu-mode">CV 恒压</span>
+              <button class="play-btn active" id="cl-psu-power">ON</button>
+              <button class="tool-close-btn" data-close-tool="psu">✕</button>
+            </div>
+          </div>
+          <div class="psu-readout" id="cl-psu-readout">12.00 V  ·  0.000 A  ·  0.00 W</div>
+          <div class="inst-slider-row">
+            <span>电压 <strong id="cl-psu-v-label">12.0 V</strong></span>
+            <input type="range" id="cl-psu-v" min="0" max="24" step="0.2" value="12" />
+          </div>
+          <div class="inst-slider-row">
+            <span>限流 <strong id="cl-psu-i-label">1.00 A</strong></span>
+            <input type="range" id="cl-psu-i" min="0.05" max="5.0" step="0.05" value="1.0" />
+          </div>
+        </section>
+
+        <!-- 4. Signal Generator -->
+        <section class="inst-card tool-sheet" data-tool-sheet="gen">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led violet"></i>信号发生器 <small>FUNC GEN</small></span>
+            <div class="dock-row">
+              <button class="play-btn active" id="cl-gen-power">ON</button>
+              <button class="tool-close-btn" data-close-tool="gen">✕</button>
+            </div>
+          </div>
+          <div class="mini-seg cl-full-seg" id="cl-gen-waves">
+            <button class="seg-btn active" data-wave="sine">正弦</button>
+            <button class="seg-btn" data-wave="square">方波</button>
+            <button class="seg-btn" data-wave="triangle">三角</button>
+            <button class="seg-btn" data-wave="pwm">PWM</button>
+          </div>
+          <div class="inst-slider-row">
+            <span>频率 <strong id="cl-gen-f-label">2.0 Hz</strong></span>
+            <input type="range" id="cl-gen-f" min="0.5" max="50" step="0.5" value="2" />
+          </div>
+          <div class="inst-slider-row">
+            <span>幅值 <strong id="cl-gen-a-label">5.0 V</strong></span>
+            <input type="range" id="cl-gen-a" min="0.5" max="12" step="0.5" value="5" />
+          </div>
+          <div class="inst-slider-row">
+            <span>偏置 <strong id="cl-gen-o-label">0.0 V</strong></span>
+            <input type="range" id="cl-gen-o" min="-5" max="10" step="0.5" value="0" />
+          </div>
+          <div class="inst-slider-row">
+            <span>占空比 <strong id="cl-gen-d-label">50%</strong></span>
+            <input type="range" id="cl-gen-d" min="5" max="95" step="5" value="50" />
+          </div>
+        </section>
+
+        <!-- 5. Real-Time Diagnostics Drawer -->
+        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="diag">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led amber"></i>实时电路诊断与排故提示</span>
+            <button class="tool-close-btn" data-close-tool="diag">✕</button>
+          </div>
+          <div id="cl-diag-list"></div>
+        </section>
+
+        <!-- 6. Guided Lab Manual Drawer -->
+        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="manual">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led cyan"></i>专项实验指导手册</span>
+            <button class="tool-close-btn" data-close-tool="manual">✕</button>
+          </div>
+          <div id="cl-manual-body"></div>
+        </section>
+      </div>
+
+      <!-- SUBTLE CONTROLS CHEAT-SHEET PILL -->
+      <div class="cl-controls-hint">按 W 切连线模式(亮全引脚+强磁吸) · 右键拖旋转 · 双击/右键剪线 · Ctrl+Z 撤销</div>
+
+      <!-- ACTIVE WIRE MODE / DRAWING BANNER -->
+      <div class="cl-wire-banner hidden" id="cl-wire-banner"></div>
+
+      <!-- CONTEXTUAL QUICK-PLAY BAR (Pops right above bottom dock whenever you click ANY 3D part or wire!) -->
+      <div class="cl-quick-bar hidden" id="cl-quick-bar"></div>
+
+      <!-- SLEEK FLOATING BOTTOM WORKBENCH DOCK -->
+      <section class="control-dock cl-dock">
+        <div class="dock-row">
+          <button class="play-btn active" id="cl-btn-run">
+            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> 运行
+          </button>
+          <button class="seg-btn" id="cl-btn-reset-sim" title="重置电容电荷与电机转速">复位</button>
+          <button class="seg-btn" id="cl-btn-undo" disabled title="撤销上一步 (Ctrl+Z)">↶</button>
+          <button class="seg-btn" id="cl-btn-redo" disabled title="重做 (Ctrl+Y)">↷</button>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-row">
+          <button class="seg-btn wire-mode-btn" id="cl-btn-wire-mode" title="开启专属连线模式 (快捷键 W)：锁定元件防误拖、点亮全桌引脚标号并启用强磁吸！">⚡ 连线</button>
+          <div class="wire-swatch-row" id="cl-wire-colors">${wireSwatches}</div>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-row">
+          <div class="mini-seg" id="cl-flow-mode" title="切换约定电流 (+→-) 与物理电子漂移 (-→+)">
+            <button class="seg-btn active" data-flow="conventional">约定I</button>
+            <button class="seg-btn" data-flow="electron">电子e⁻</button>
+            <button class="seg-btn" data-flow="both">双流</button>
+          </div>
+          <button class="seg-btn" id="cl-btn-heatmap" title="EveryCircuit 风格实时电压色阶 (蓝0V→红12V)">电压色</button>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-row">
+          <button class="seg-btn" id="cl-btn-breadboard" title="切换 830 孔 3D 面包板（悬停孔位高亮连通列）">面包板</button>
+          <button class="seg-btn" id="cl-btn-bb-xray" disabled title="透视面包板内部磷青铜导电条">铜条</button>
+          <button class="seg-btn active" id="cl-btn-tags" title="显示/隐藏 3D 元件数据标签">标签</button>
+          <button class="seg-btn" id="cl-btn-viewmode" title="一键切换 2D 正俯视搭线 / 3D 立体视角 (V)">2D</button>
+          <button class="seg-btn" id="cl-btn-cam-reset" title="视角回正居中">居中</button>
+        </div>
+
+        <div class="dock-divider"></div>
+
+        <div class="dock-row">
+          <button class="seg-btn" id="cl-btn-rotate" title="旋转选中元件 90° (R)">旋转</button>
+          <button class="seg-btn" id="cl-btn-dup" title="复制选中元件 (Ctrl+D)">复制</button>
+          <button class="seg-btn" id="cl-btn-del" title="删除选中元件或导线 (Del)">删除</button>
+          <button class="seg-btn" id="cl-btn-save" title="导出电路 JSON">保存</button>
+          <button class="seg-btn" id="cl-btn-load" title="导入电路 JSON">导入</button>
+          <button class="seg-btn danger" id="cl-btn-clear" title="清空工作台">清空</button>
+          <input type="file" id="cl-file-input" accept=".json" class="hidden" />
+        </div>
+      </section>
+    `;
+  }
+
+  private setOpenTool(tool: FloatingToolId | null): void {
+    this.openTool = tool;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-open-tool]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.openTool === tool);
+    });
+    const host = this.rootEl.querySelector<HTMLElement>('#cl-floating-tool')!;
+    host.classList.toggle('hidden', tool === null);
+    this.rootEl.querySelectorAll<HTMLElement>('[data-tool-sheet]').forEach((sheet) => {
+      sheet.classList.toggle('active', sheet.dataset.toolSheet === tool);
+    });
+  }
+
+  private renderLibrary(): void {
+    const q = this.searchQuery.trim().toLowerCase();
+    const filtered = COMPONENT_LIST.filter((def) => {
+      if (this.activeCategoryFilter !== 'all' && def.category !== this.activeCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        def.name.toLowerCase().includes(q) ||
+        def.enName.toLowerCase().includes(q) ||
+        def.shortCode.toLowerCase().includes(q) ||
+        def.type.toLowerCase().includes(q)
+      );
+    });
+
+    this.libListEl.innerHTML = '';
+    for (const def of filtered) {
+      const tile = document.createElement('div');
+      tile.className = `lib-tile cat-${def.category}`;
+      tile.draggable = true;
+      tile.title = `${def.name} (${def.enName}) — 拖动到工作台或点击放置`;
+      tile.innerHTML = `
+        <div class="tile-svg">${getComponentSvgIcon(def.type)}</div>
+        <div class="tile-name">${def.name}</div>
+      `;
+
+      tile.addEventListener('dragstart', (e) => {
+        e.dataTransfer?.setData('text/circuit-component', def.type);
+        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
+      });
+      tile.addEventListener('click', () => {
+        this.engine.addComponent(def.type as ComponentType);
+        this.audio.playWireSnap();
+      });
+      this.libListEl.appendChild(tile);
+    }
+  }
+
+  private renderExperimentList(): void {
+    this.expListEl.innerHTML = '';
+    for (const exp of EXPERIMENTS_CATALOG) {
+      const item = document.createElement('div');
+      item.className = `exp-card ${!this.activeChallenge && exp.id === this.activeExperiment.id ? 'active' : ''}`;
+      item.innerHTML = `
+        <div class="exp-top">
+          <span class="exp-num">${String(exp.index).padStart(2, '0')}</span>
+          <span class="exp-title">${exp.title}</span>
+          <span class="exp-diff diff-${exp.difficulty}">${exp.difficulty}</span>
+        </div>
+        <div class="exp-btns">
+          <button class="seg-btn active" data-load-exp="${exp.id}">加载电路</button>
+          <button class="seg-btn" data-practice-exp="${exp.id}" title="保留全部器件但拆空导线，自己动手练习接线">去线实操</button>
+          <button class="seg-btn" data-blank-exp="${exp.id}">空白搭建</button>
+        </div>
+      `;
+      item.querySelector(`[data-load-exp="${exp.id}"]`)!.addEventListener('click', () => {
+        this.loadExperiment(exp, true);
+      });
+      item.querySelector(`[data-practice-exp="${exp.id}"]`)!.addEventListener('click', () => {
+        this.loadExperimentPractice(exp);
+      });
+      item.querySelector(`[data-blank-exp="${exp.id}"]`)!.addEventListener('click', () => {
+        this.loadExperiment(exp, false);
+      });
+      this.expListEl.appendChild(item);
+    }
+  }
+
+  private loadExperimentPractice(exp: ExperimentSpec): void {
+    this.loadExperiment(exp, true);
+    const doc = JSON.parse(JSON.stringify(exp.circuit)) as CircuitDocument;
+    doc.name = `${exp.title}（去线实操）`;
+    doc.wires = [];
+    this.solver.reset();
+    this.engine.loadDocument(doc);
+    this.setOpenTool('manual');
+  }
+
+  private loadSavedStars(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem(CHALLENGE_STARS_KEY);
+      if (raw) return JSON.parse(raw) as Record<string, number>;
+    } catch { /* ignore */ }
+    return {};
+  }
+
+  private saveChallengeStars(id: string, stars: number): void {
+    const prev = this.challengeStars[id] ?? 0;
+    if (stars > prev) {
+      this.challengeStars[id] = stars;
+      try {
+        localStorage.setItem(CHALLENGE_STARS_KEY, JSON.stringify(this.challengeStars));
+      } catch { /* ignore */ }
+    }
+  }
+
+  private computeStars(ch: LabChallenge): { stars: number; rank: string } {
+    if (this.challengeHintsRevealed >= 3) return { stars: 1, rank: '合格技师' };
+    if (this.challengeHintsRevealed >= 1 || this.challengeRepairCount > ch.parRepairs + 2) {
+      return { stars: 2, rank: '熟练技师' };
+    }
+    return { stars: 3, rank: '金牌技师' };
+  }
+
+  private formatElapsed(sec: number): string {
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  private recordRepairAction(_kind: RepairActionKind): void {
+    if (!this.activeChallenge || this.challengeSolved) return;
+    this.challengeRepairCount++;
+    const metaEl = this.challengeHudEl.querySelector('#cl-ch-meta');
+    if (metaEl) {
+      metaEl.textContent = `⏱ ${this.formatElapsed(this.challengeElapsedSec)} · 操作 ${this.challengeRepairCount}/${this.activeChallenge.parRepairs}`;
+    }
+  }
+
+  private syncUndoButtons(canUndo: boolean, canRedo: boolean): void {
+    const u = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-undo');
+    const r = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-redo');
+    if (u) u.disabled = !canUndo;
+    if (r) r.disabled = !canRedo;
+  }
+
+  private syncViewModeButton(isTopDown: boolean): void {
+    const b = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-viewmode');
+    if (!b) return;
+    b.classList.toggle('active', isTopDown);
+    b.textContent = isTopDown ? '3D' : '2D';
+  }
+
+  private syncWireModeUi(wireMode: boolean): void {
+    const b = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-wire-mode');
+    if (b) {
+      b.classList.toggle('active', wireMode);
+      b.textContent = wireMode ? '⚡ 连线中' : '⚡ 连线';
+    }
+    this.updateWiringBanner(false);
+  }
+
+  private updateWiringBanner(isDrawing: boolean, startLabel?: string): void {
+    const wireMode = this.engine.isWireMode();
+    const hintPill = this.rootEl.querySelector<HTMLElement>('.cl-controls-hint');
+    if (!isDrawing && !wireMode) {
+      this.wireBannerEl.classList.add('hidden');
+      hintPill?.classList.remove('hidden');
+      return;
+    }
+    this.wireBannerEl.classList.remove('hidden');
+    hintPill?.classList.add('hidden');
+    if (isDrawing) {
+      this.wireBannerEl.innerHTML = `
+        <span class="wb-dot drawing"></span>
+        <span>正在连线：<b>${startLabel ?? '起点'}</b> → 移近目标引脚自动绿环磁吸，点击或松手即接通</span>
+        <button class="seg-btn" id="cl-wb-cancel">取消线 (Esc)</button>
+      `;
+      this.wireBannerEl.querySelector('#cl-wb-cancel')?.addEventListener('click', () => {
+        this.engine.cancelWiring();
+      });
+    } else {
+      this.wireBannerEl.innerHTML = `
+        <span class="wb-dot"></span>
+        <span><b>连线模式 (W)</b>：所有引脚已高亮+强磁吸、元件已锁防误拖 · 点/拖两引脚连线</span>
+        <button class="seg-btn" id="cl-wb-exit">退出连线 (Esc)</button>
+      `;
+      this.wireBannerEl.querySelector('#cl-wb-exit')?.addEventListener('click', () => {
+        this.engine.setWireMode(false);
+      });
+    }
+  }
+
+  private renderChallengeList(): void {
+    const totalStars = Object.values(this.challengeStars).reduce((a, b) => a + b, 0);
+    const maxStars = CHALLENGES_CATALOG.length * 3;
+    const summaryEl = this.rootEl.querySelector('#cl-ch-summary-strip');
+    if (summaryEl) {
+      summaryEl.textContent = `12道汽修排故与搭线工单 · 总星级 ★ ${totalStars}/${maxStars} · 提示默认隐藏`;
+    }
+
+    this.challengeListEl.innerHTML = '';
+    const list = CHALLENGES_CATALOG.filter(
+      (c) => this.challengeFilter === 'all' || c.category === this.challengeFilter
+    );
+    for (const ch of list) {
+      const earned = this.challengeStars[ch.id] ?? 0;
+      const starStr = earned > 0 ? '★'.repeat(earned) + '☆'.repeat(3 - earned) : '';
+      const card = document.createElement('div');
+      card.className = `exp-card ${this.activeChallenge?.id === ch.id ? 'active' : ''}`;
+      card.innerHTML = `
+        <div class="exp-top">
+          <span class="exp-num">${ch.workOrderNo}</span>
+          <span class="exp-title">${ch.title}</span>
+          <span class="exp-diff diff-ch-${ch.difficulty}">${ch.difficulty}</span>
+        </div>
+        <div class="exp-cat" style="line-height:1.45">${ch.symptom}</div>
+        <div class="exp-btns">
+          <button class="seg-btn active" data-start-ch="${ch.id}">${earned > 0 ? '再次挑战' : '接单排故'}</button>
+          <span class="ch-card-cat">${ch.category}${ch.requiresVerifyClick ? ' · 多工况' : ''}</span>
+          ${starStr ? `<span class="ch-card-stars">${starStr}</span>` : ''}
+        </div>
+      `;
+      card.querySelector(`[data-start-ch="${ch.id}"]`)!.addEventListener('click', () => {
+        this.startChallenge(ch);
+      });
+      this.challengeListEl.appendChild(card);
+    }
+  }
+
+  private startChallenge(ch: LabChallenge): void {
+    this.activeChallenge = ch;
+    this.challengeSolved = false;
+    this.challengeAlreadyCelebrated = false;
+    this.challengeHintsRevealed = 0; // ALWAYS hidden by default!
+    this.challengeHintsOpen = false;
+    this.challengeHudCollapsed = false;
+    this.challengeStartMs = performance.now();
+    this.challengeElapsedSec = 0;
+    this.challengeRepairCount = 0;
+    this.challengeVerifyResult = null;
+    this.solver.reset();
+    this.scope.clear();
+    this.dmmHistory.length = 0;
+    this.engine.loadDocument(ch.circuit, true);
+    this.syncBreadboardButtons(ch.circuit.breadboardEnabled);
+    this.dmm.redProbe = null;
+    this.dmm.blackProbe = null;
+    this.scopeCfg.ch1Probe = null;
+    this.scopeCfg.ch2Probe = null;
+    this.syncProbesTo3D();
+    this.setOpenTool(null);
+    this.renderChallengeList();
+    this.renderExperimentList();
+    this.renderChallengeHudShell('等待检测与修复...');
+  }
+
+  private runActiveChallengeVerification(): void {
+    const ch = this.activeChallenge;
+    if (!ch || !ch.runVerification) return;
+    const res = ch.runVerification(this.engine.getDocument(), this.psu, this.sigGen);
+    this.challengeVerifyResult = res;
+    if (res.passed) {
+      this.markChallengeSolved(res.summary);
+    } else {
+      this.audio.playSparkPop();
+      this.renderChallengeHudShell(res.summary);
+    }
+  }
+
+  private markChallengeSolved(summaryText: string): void {
+    const ch = this.activeChallenge;
+    if (!ch) return;
+    this.challengeSolved = true;
+    this.challengeElapsedSec = (performance.now() - this.challengeStartMs) / 1000;
+    const { stars } = this.computeStars(ch);
+    this.saveChallengeStars(ch.id, stars);
+    if (!this.challengeAlreadyCelebrated) {
+      this.challengeAlreadyCelebrated = true;
+      this.audio.playSuccessChime();
+    }
+    this.renderChallengeList();
+    this.renderChallengeHudShell(summaryText);
+  }
+
+  /** Renders static interactive shell of Challenge HUD (never wiped on 10Hz telemetry ticks!) */
+  private renderChallengeHudShell(progressText: string): void {
+    const ch = this.activeChallenge;
+    if (!ch) {
+      this.challengeHudEl.classList.add('hidden');
+      return;
+    }
+    this.challengeHudEl.classList.remove('hidden');
+    this.challengeHudEl.classList.toggle('solved', this.challengeSolved);
+
+    const hintBtnLabel = this.challengeHintsOpen
+      ? `隐藏提示 (${this.challengeHintsRevealed}/3)`
+      : this.challengeHintsRevealed === 0
+        ? '💡 提示 (0/3)'
+        : `💡 显示提示 (${this.challengeHintsRevealed}/3)`;
+
+    const tierNames = ['1级 · 排查思路', '2级 · 测点/公式', '3级 · 精确解法'];
+    const hintsHtml =
+      this.challengeHintsOpen && this.challengeHintsRevealed > 0
+        ? `
+          <div class="ch-hint-drawer">
+            ${ch.hints
+              .slice(0, this.challengeHintsRevealed)
+              .map(
+                (h, i) =>
+                  `<div class="ch-hint-item"><span class="ch-hint-lvl">${tierNames[i]}</span><span>${h}</span></div>`
+              )
+              .join('')}
+            ${
+              this.challengeHintsRevealed < 3 && !this.challengeSolved
+                ? `<button class="ch-next-hint-btn" id="cl-ch-unlock-hint">解锁 ${tierNames[this.challengeHintsRevealed]}</button>`
+                : ''
+            }
+          </div>
+        `
+        : '';
+
+    const verifyCasesHtml =
+      this.challengeVerifyResult
+        ? `
+          <div class="ch-verify-list">
+            ${this.challengeVerifyResult.cases
+              .map(
+                (c) =>
+                  `<div class="ch-verify-row ${c.ok ? 'ok' : 'fail'}"><span>${c.ok ? '✓' : '✗'} ${c.label}</span><small>${c.detail}</small></div>`
+              )
+              .join('')}
+          </div>
+        `
+        : '';
+
+    const nextIdx = CHALLENGES_CATALOG.findIndex((x) => x.id === ch.id) + 1;
+    const nextCh = nextIdx < CHALLENGES_CATALOG.length ? CHALLENGES_CATALOG[nextIdx] : null;
+    const rating = this.computeStars(ch);
+    const scorecardHtml = this.challengeSolved
+      ? `
+        <div class="ch-scorecard">
+          <div class="ch-stars-row">
+            <span class="ch-stars">${'★'.repeat(rating.stars)}${'☆'.repeat(3 - rating.stars)}</span>
+            <span class="ch-rank">${rating.rank}</span>
+            <span class="ch-score-meta">耗时 ${this.formatElapsed(this.challengeElapsedSec)} · 操作 ${this.challengeRepairCount}/${ch.parRepairs} · 提示 ${this.challengeHintsRevealed}/3</span>
+          </div>
+          <div class="ch-score-actions">
+            ${nextCh ? `<button class="play-btn active" id="cl-ch-next">下一关 (${nextCh.workOrderNo}) →</button>` : ''}
+            <button class="seg-btn" id="cl-ch-retry-done">重做刷满星</button>
+          </div>
+        </div>
+      `
+      : '';
+
+    this.challengeHudEl.innerHTML = `
+      <div class="ch-hud-top">
+        <span class="ch-tag">${this.challengeSolved ? '🎉 验收通过' : `${ch.workOrderNo} · ${ch.difficulty}`}</span>
+        <strong>${ch.title}</strong>
+        <span class="ch-meta" id="cl-ch-meta">⏱ ${this.formatElapsed(this.challengeElapsedSec)} · 操作 ${this.challengeRepairCount}/${ch.parRepairs}</span>
+        <button class="ch-close" id="cl-ch-fold" title="收起/展开工单详情">${this.challengeHudCollapsed ? '展开' : '收起'}</button>
+        <button class="ch-close" id="cl-ch-reset" title="恢复本关初始状态">重置</button>
+        <button class="ch-close" id="cl-exit-ch">退出</button>
+      </div>
+      ${
+        this.challengeHudCollapsed && !this.challengeSolved
+          ? `
+        <div class="ch-status-bar">
+          <span class="ch-progress" id="cl-ch-progress">${progressText}</span>
+          <div class="ch-hud-actions">
+            <button class="seg-btn ch-hint-toggle ${this.challengeHintsOpen ? 'active' : ''}" id="cl-ch-hint-btn">${hintBtnLabel}</button>
+            ${ch.requiresVerifyClick ? `<button class="play-btn active ch-verify-btn" id="cl-ch-verify-btn">▶ 验收</button>` : ''}
+          </div>
+        </div>
+        ${hintsHtml}
+      `
+          : `
+        <div class="ch-symptom"><b>报修现象：</b>${ch.symptom}</div>
+        <div class="ch-brief">${ch.brief}</div>
+        <div class="ch-status-bar">
+          <span class="ch-progress" id="cl-ch-progress">${progressText}</span>
+          <div class="ch-hud-actions">
+            ${!this.challengeSolved ? `<button class="seg-btn ch-hint-toggle ${this.challengeHintsOpen ? 'active' : ''}" id="cl-ch-hint-btn">${hintBtnLabel}</button>` : ''}
+            ${ch.requiresVerifyClick && !this.challengeSolved ? `<button class="play-btn active ch-verify-btn" id="cl-ch-verify-btn">▶ 提交多工况验收</button>` : ''}
+          </div>
+        </div>
+        ${hintsHtml}
+        ${verifyCasesHtml}
+        ${scorecardHtml}
+      `
+      }
+    `;
+
+    this.challengeHudEl.querySelector('#cl-exit-ch')!.addEventListener('click', () => {
+      this.activeChallenge = null;
+      this.challengeSolved = false;
+      this.challengeHudEl.classList.add('hidden');
+      this.renderChallengeList();
+    });
+    this.challengeHudEl.querySelector('#cl-ch-fold')!.addEventListener('click', () => {
+      this.challengeHudCollapsed = !this.challengeHudCollapsed;
+      this.renderChallengeHudShell(this.challengeHudEl.querySelector('#cl-ch-progress')?.textContent ?? progressText);
+    });
+    this.challengeHudEl.querySelector('#cl-ch-reset')!.addEventListener('click', () => {
+      this.startChallenge(ch);
+    });
+    this.challengeHudEl.querySelector('#cl-ch-hint-btn')?.addEventListener('click', () => {
+      if (this.challengeHintsRevealed === 0) {
+        this.challengeHintsRevealed = 1;
+        this.challengeHintsOpen = true;
+      } else {
+        this.challengeHintsOpen = !this.challengeHintsOpen;
+      }
+      this.renderChallengeHudShell(this.challengeHudEl.querySelector('#cl-ch-progress')?.textContent ?? progressText);
+    });
+    this.challengeHudEl.querySelector('#cl-ch-unlock-hint')?.addEventListener('click', () => {
+      this.challengeHintsRevealed = Math.min(3, this.challengeHintsRevealed + 1);
+      this.challengeHintsOpen = true;
+      this.renderChallengeHudShell(this.challengeHudEl.querySelector('#cl-ch-progress')?.textContent ?? progressText);
+    });
+    this.challengeHudEl.querySelector('#cl-ch-verify-btn')?.addEventListener('click', () => {
+      this.runActiveChallengeVerification();
+    });
+    this.challengeHudEl.querySelector('#cl-ch-next')?.addEventListener('click', () => {
+      if (nextCh) this.startChallenge(nextCh);
+    });
+    this.challengeHudEl.querySelector('#cl-ch-retry-done')?.addEventListener('click', () => {
+      this.startChallenge(ch);
+    });
+  }
+
+  /** Lightweight 10Hz telemetry update inside Challenge HUD (zero innerHTML wiping!) */
+  private updateChallengeHudTelemetry(progressText: string): void {
+    const ch = this.activeChallenge;
+    if (!ch || this.challengeSolved) return;
+    this.challengeElapsedSec = (performance.now() - this.challengeStartMs) / 1000;
+    const pEl = this.challengeHudEl.querySelector('#cl-ch-progress');
+    if (pEl) pEl.textContent = progressText;
+    const mEl = this.challengeHudEl.querySelector('#cl-ch-meta');
+    if (mEl) {
+      mEl.textContent = `⏱ ${this.formatElapsed(this.challengeElapsedSec)} · 操作 ${this.challengeRepairCount}/${ch.parRepairs}`;
+    }
+  }
+
+  private syncBreadboardButtons(enabled: boolean): void {
+    const bbBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-breadboard')!;
+    const bbXrayBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-bb-xray')!;
+    bbBtn.classList.toggle('active', enabled);
+    bbXrayBtn.disabled = !enabled;
+    if (!enabled) {
+      bbXrayBtn.classList.remove('active');
+      this.engine.setBreadboardXray(false);
+    }
+  }
+
+  private loadExperiment(exp: ExperimentSpec, loadPresetCircuit: boolean): void {
+    this.activeExperiment = exp;
+    this.activeChallenge = null;
+    this.challengeHudEl.classList.add('hidden');
+    this.solver.reset();
+    this.scope.clear();
+    this.dmmHistory.length = 0;
+
+    if (loadPresetCircuit) {
+      this.engine.loadDocument(exp.circuit);
+      this.syncBreadboardButtons(exp.circuit.breadboardEnabled);
+      const rec = exp.recommendedInstruments;
+      if (rec?.psu) {
+        Object.assign(this.psu, rec.psu);
+        this.syncPsuInputs();
+      }
+      if (rec?.sigGen) {
+        Object.assign(this.sigGen, rec.sigGen);
+        this.syncSigGenInputs();
+      }
+      this.dmm.redProbe = rec?.dmmRed ?? null;
+      this.dmm.blackProbe = rec?.dmmBlack ?? null;
+      if (rec?.dmmMode) this.setDmmMode(rec.dmmMode);
+
+      this.scopeCfg.ch1Probe = rec?.scopeCh1 ?? null;
+      this.scopeCfg.ch2Probe = rec?.scopeCh2 ?? null;
+      if (rec?.scopeTimebaseMs) {
+        this.scopeCfg.timebaseMsPerDiv = rec.scopeTimebaseMs;
+        (this.rootEl.querySelector('#cl-scope-tb') as HTMLSelectElement).value = String(rec.scopeTimebaseMs);
+      }
+      if (rec?.scopeCh1VDiv) {
+        this.scopeCfg.ch1VPerDiv = rec.scopeCh1VDiv;
+        (this.rootEl.querySelector('#cl-scope-v1') as HTMLSelectElement).value = String(rec.scopeCh1VDiv);
+      }
+      if (rec?.scopeCh2VDiv) {
+        this.scopeCfg.ch2VPerDiv = rec.scopeCh2VDiv;
+        (this.rootEl.querySelector('#cl-scope-v2') as HTMLSelectElement).value = String(rec.scopeCh2VDiv);
+      }
+      this.syncProbesTo3D();
+
+      // Auto-open ONLY the most helpful single instrument so 90% of the bench stays wide open!
+      if (rec?.scopeCh1 || rec?.scopeCh2) this.setOpenTool('scope');
+      else if (rec?.dmmRed) this.setOpenTool('dmm');
+      else this.setOpenTool(null);
+    } else {
+      this.engine.clearWorkbench();
+      this.dmm.redProbe = null;
+      this.dmm.blackProbe = null;
+      this.scopeCfg.ch1Probe = null;
+      this.scopeCfg.ch2Probe = null;
+      this.syncProbesTo3D();
+      this.setOpenTool('manual');
+    }
+
+    this.renderExperimentList();
+    this.renderChallengeList();
+    this.renderExperimentManual(exp);
+    this.renderQuickBar();
+  }
+
+  private renderExperimentManual(exp: ExperimentSpec): void {
+    this.manualBodyEl.innerHTML = `
+      <div class="manual-wrap">
+        <div class="manual-head">
+          <span class="cat-badge">${exp.category} · ${exp.difficulty}</span>
+          <h3>实验 ${String(exp.index).padStart(2, '0')}：${exp.title}</h3>
+        </div>
+        <div class="info-block"><h4>实验目的</h4><p class="body-text">${exp.purpose}</p></div>
+        <div class="info-block"><h4>所需元器件</h4><div class="tag-cloud">${exp.requiredParts.map((p) => `<span class="part-pill">${p}</span>`).join('')}</div></div>
+        <div class="info-block"><h4>电路连接图</h4><pre class="schematic-box">${exp.schematicAscii.trim()}</pre></div>
+        <div class="info-block"><h4>接线步骤</h4><ol class="tip-list">${exp.steps.map((s) => `<li>${s}</li>`).join('')}</ol></div>
+        <div class="info-block"><h4>工作原理</h4><p class="body-text">${exp.principle}</p></div>
+        <div class="info-block"><h4>仿真操作与结果</h4><p class="body-text">${exp.operationGuide}</p><p class="lead-text" style="margin-top:6px">${exp.expectedResult}</p></div>
+        <div class="info-block"><h4>思考题</h4><ol class="tip-list">${exp.questions.map((q) => `<li>${q}</li>`).join('')}</ol></div>
+      </div>
+    `;
+  }
+
+  /**
+   * Contextual Floating Quick-Play Bar (Tinkercad / EveryCircuit style!):
+   * Pops neatly right above the bottom dock whenever you select ANY 3D component or wire,
+   * exposing instant 1-click presets (Ohms, Temp, Duty, Color, Switch) & live voltage/current!
+   */
+  private renderQuickBar(): void {
+    const compId = this.engine.getSelectedCompId();
+    const wireId = this.engine.getSelectedWireId();
+    const doc = this.engine.getDocument();
+
+    if (wireId) {
+      const wire = doc.wires.find((w) => w.id === wireId);
+      const ws = this.lastSnap?.wires.get(wireId);
+      if (!wire) {
+        this.quickBarEl.classList.add('hidden');
+        return;
+      }
+      const swatches = WIRE_COLORS.map(
+        (c) => `<button class="wire-swatch ${wire.color === c.hex ? 'active' : ''}" data-qb-wcol="${c.hex}" style="background:${c.hex}"></button>`
+      ).join('');
+      this.quickBarEl.classList.remove('hidden');
+      this.quickBarEl.innerHTML = `
+        <span class="qb-title">导线 ${wire.id}</span>
+        <span class="qb-metric" id="cl-qb-metric">${(ws?.nodeVoltage ?? 0).toFixed(2)}V · ${((ws?.current ?? 0) * 1000).toFixed(1)}mA</span>
+        <div class="wire-swatch-row">${swatches}</div>
+        <button class="seg-btn danger" id="cl-qb-del">删除导线</button>
+      `;
+      this.quickBarEl.querySelectorAll<HTMLButtonElement>('[data-qb-wcol]').forEach((b) => {
+        b.addEventListener('click', () => {
+          this.engine.updateSelectedWireColor(b.dataset.qbWcol!);
+          this.renderQuickBar();
+        });
+      });
+      this.quickBarEl.querySelector('#cl-qb-del')!.addEventListener('click', () => this.engine.deleteSelected());
+      return;
+    }
+
+    if (!compId) {
+      this.quickBarEl.classList.add('hidden');
+      return;
+    }
+
+    const comp = doc.components.find((c) => c.id === compId);
+    if (!comp) {
+      this.quickBarEl.classList.add('hidden');
+      return;
+    }
+    const def = COMPONENT_CATALOG[comp.type];
+    const rt = this.lastSnap?.components.get(compId);
+
+    // Build tailored instant-play control for the selected component!
+    let customControls = '';
+    if (comp.type === 'resistor') {
+      const r = Number(comp.params.resistance ?? 330);
+      const presets = [100, 330, 510, 1000, 4700, 10000];
+      customControls = `
+        <div class="mini-seg">${presets.map((v) => `<button class="seg-btn ${r === v ? 'active' : ''}" data-qb-set="resistance:${v}">${v >= 1000 ? `${v / 1000}k` : `${v}Ω`}</button>`).join('')}</div>
+        <input type="number" class="qb-num" data-qb-num="resistance" value="${r}" min="1" max="1000000" step="10" />Ω
+      `;
+    } else if (comp.type === 'potentiometer') {
+      const pct = Number(comp.params.positionPct ?? 50);
+      customControls = `<span>旋钮 <strong id="cl-qb-val">${pct}%</strong></span><input type="range" data-qb-range="positionPct" min="1" max="99" value="${pct}" />`;
+    } else if (comp.type === 'thermistor') {
+      const tc = Number(comp.params.temperatureC ?? 25);
+      customControls = `
+        <div class="mini-seg">
+          <button class="seg-btn ${tc <= 10 ? 'active' : ''}" data-qb-set="temperatureC:0">❄️ 0℃</button>
+          <button class="seg-btn ${tc > 10 && tc < 60 ? 'active' : ''}" data-qb-set="temperatureC:25">🌡️ 25℃</button>
+          <button class="seg-btn ${tc >= 60 ? 'active' : ''}" data-qb-set="temperatureC:95">🔥 95℃</button>
+        </div>
+        <input type="range" data-qb-range="temperatureC" min="-20" max="130" step="5" value="${tc}" />
+        <strong id="cl-qb-val">${tc}℃</strong>
+      `;
+    } else if (comp.type === 'ldr' || comp.type === 'photodiode') {
+      const lux = Number(comp.params.lightPct ?? 50);
+      customControls = `
+        <div class="mini-seg">
+          <button class="seg-btn" data-qb-set="lightPct:10">🌙 暗</button>
+          <button class="seg-btn" data-qb-set="lightPct:50">⛅ 中</button>
+          <button class="seg-btn" data-qb-set="lightPct:95">☀️ 亮</button>
+        </div>
+        <input type="range" data-qb-range="lightPct" min="0" max="100" step="5" value="${lux}" />
+        <strong id="cl-qb-val">${lux}%</strong>
+      `;
+    } else if (comp.type === 'led') {
+      const curCol = String(comp.params.color ?? 'red');
+      customControls = `
+        <div class="mini-seg">
+          <button class="seg-btn ${curCol === 'red' ? 'active' : ''}" data-qb-str="color:red">红</button>
+          <button class="seg-btn ${curCol === 'yellow' ? 'active' : ''}" data-qb-str="color:yellow">黄</button>
+          <button class="seg-btn ${curCol === 'green' ? 'active' : ''}" data-qb-str="color:green">绿</button>
+          <button class="seg-btn ${curCol === 'blue' ? 'active' : ''}" data-qb-str="color:blue">蓝</button>
+        </div>
+      `;
+    } else if (comp.type === 'switch') {
+      customControls = `<button class="play-btn ${comp.params.closed ? 'active' : ''}" id="cl-qb-toggle">${comp.params.closed ? '已闭合 (点击断开)' : '已断开 (点击闭合)'}</button>`;
+    } else if (comp.type === 'mcu') {
+      const duty = Number(comp.params.pwmDuty ?? 50);
+      customControls = `
+        <div class="mini-seg">
+          <button class="seg-btn ${duty === 20 ? 'active' : ''}" data-qb-set="pwmDuty:20">20%</button>
+          <button class="seg-btn ${duty === 50 ? 'active' : ''}" data-qb-set="pwmDuty:50">50%</button>
+          <button class="seg-btn ${duty === 85 ? 'active' : ''}" data-qb-set="pwmDuty:85">85%</button>
+        </div>
+        <input type="range" data-qb-range="pwmDuty" min="5" max="95" step="5" value="${duty}" />
+        <strong id="cl-qb-val">${duty}%</strong>
+      `;
+    } else if (comp.type === 'dc_source' || comp.type === 'battery') {
+      const v = Number(comp.params.voltage ?? 12);
+      customControls = `<span>电压 <strong id="cl-qb-val">${v}V</strong></span><input type="range" data-qb-range="voltage" min="1.5" max="24" step="0.5" value="${v}" />`;
+    } else if (comp.type === 'fuse' && (comp.params.blown || rt?.fuseBlown)) {
+      customControls = `<button class="action-btn primary" id="cl-qb-reset-fuse">更换新保险丝</button>`;
+    } else if (comp.type === 'electrolytic_cap' || comp.type === 'capacitor') {
+      const uf = Number(comp.params.capacitanceUf ?? 100);
+      customControls = `<span>电容 <strong id="cl-qb-val">${uf}μF</strong></span><input type="number" class="qb-num" data-qb-num="capacitanceUf" value="${uf}" min="0.1" max="10000" step="10" />μF`;
+    } else if (comp.type === 'buzzer') {
+      const hz = Number(comp.params.frequencyHz ?? 2200);
+      customControls = `<span>音调 <strong id="cl-qb-val">${hz}Hz</strong></span><input type="range" data-qb-range="frequencyHz" min="500" max="3600" step="100" value="${hz}" />`;
+    } else if (comp.type === 'logic_gate') {
+      const gt = String(comp.params.gateType ?? 'AND');
+      customControls = `<div class="mini-seg">${['AND', 'OR', 'NAND', 'XOR'].map((g) => `<button class="seg-btn ${gt === g ? 'active' : ''}" data-qb-str="gateType:${g}">${g}</button>`).join('')}</div>`;
+    }
+
+    const canReplace = REPLACEABLE_TYPES.has(comp.type);
+    this.quickBarEl.classList.remove('hidden');
+    this.quickBarEl.innerHTML = `
+      <span class="qb-title">${comp.label} · ${def.name}</span>
+      <span class="qb-metric" id="cl-qb-metric">${rt?.statusText ?? '就绪'}</span>
+      ${customControls ? `<div class="qb-controls">${customControls}</div>` : ''}
+      <div class="qb-actions">
+        ${canReplace ? `<button class="seg-btn qb-replace-btn" id="cl-qb-replace" title="用全新完好备件原地替换该元件（排故工单专用）">🔧 更换新件</button>` : ''}
+        <button class="seg-btn" id="cl-qb-rot" title="旋转 90° (R)">↻</button>
+        <button class="seg-btn danger" id="cl-qb-del" title="删除 (Del)">✕</button>
+      </div>
+    `;
+
+    // Bind quick controls
+    this.quickBarEl.querySelectorAll<HTMLButtonElement>('[data-qb-set]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.engine.recordUndoSnapshot();
+        const [k, raw] = b.dataset.qbSet!.split(':');
+        comp.params[k] = Number(raw);
+        this.recordRepairAction('edit_param');
+        this.onDocumentChanged();
+        this.renderQuickBar();
+      });
+    });
+    this.quickBarEl.querySelectorAll<HTMLButtonElement>('[data-qb-str]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.engine.recordUndoSnapshot();
+        const [k, raw] = b.dataset.qbStr!.split(':');
+        comp.params[k] = raw;
+        this.recordRepairAction('edit_param');
+        this.onDocumentChanged();
+        this.renderQuickBar();
+      });
+    });
+    this.quickBarEl.querySelectorAll<HTMLInputElement>('[data-qb-range]').forEach((rng) => {
+      rng.addEventListener('input', () => {
+        const k = rng.dataset.qbRange!;
+        comp.params[k] = Number(rng.value);
+        const valEl = this.quickBarEl.querySelector('#cl-qb-val');
+        if (valEl) {
+          const unit = k === 'temperatureC' ? '℃' : k === 'voltage' ? 'V' : k === 'frequencyHz' ? 'Hz' : '%';
+          valEl.textContent = `${rng.value}${unit}`;
+        }
+        this.onDocumentChanged();
+      });
+      rng.addEventListener('change', () => {
+        this.recordRepairAction('edit_param');
+      });
+    });
+    this.quickBarEl.querySelectorAll<HTMLInputElement>('[data-qb-num]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const v = Number(inp.value);
+        if (Number.isFinite(v) && v > 0) {
+          this.engine.recordUndoSnapshot();
+          comp.params[inp.dataset.qbNum!] = v;
+          this.recordRepairAction('edit_param');
+          this.onDocumentChanged();
+          this.renderQuickBar();
+        }
+      });
+    });
+    this.quickBarEl.querySelector('#cl-qb-toggle')?.addEventListener('click', () => {
+      this.quickToggleComponent(comp.id);
+    });
+    this.quickBarEl.querySelector('#cl-qb-reset-fuse')?.addEventListener('click', () => {
+      this.engine.replaceComponentWithNew(comp.id);
+      this.solver.reset();
+      this.audio.playSwitchClick(true);
+      this.renderQuickBar();
+    });
+    this.quickBarEl.querySelector('#cl-qb-replace')?.addEventListener('click', () => {
+      this.engine.replaceComponentWithNew(comp.id);
+      this.solver.reset();
+      this.audio.playSwitchClick(true);
+      this.renderQuickBar();
+    });
+    this.quickBarEl.querySelector('#cl-qb-rot')!.addEventListener('click', () => this.engine.rotateSelected());
+    this.quickBarEl.querySelector('#cl-qb-del')!.addEventListener('click', () => this.engine.deleteSelected());
+  }
+
+  private renderDiagnostics(snap: SimulationSnapshot): void {
+    const seriousCount = snap.diagnostics.filter((d) => d.severity !== 'tip').length;
+    this.diagBadgeEl.textContent = String(seriousCount);
+    this.diagBadgeEl.classList.toggle('hidden', seriousCount === 0);
+
+    if (snap.diagnostics.length === 0) {
+      this.diagListEl.innerHTML = `<div class="diag-ok">✔ 电路拓扑与电气参数正常，无短路、过流或接线冲突。</div>`;
+      return;
+    }
+
+    this.diagListEl.innerHTML = snap.diagnostics
+      .map((d) => {
+        const tag = d.severity === 'fault' ? '电气故障' : d.severity === 'overlimit' ? '参数超限' : '教学建议';
+        return `
+          <div class="diag-item sev-${d.severity}">
+            <div class="diag-top"><span class="diag-pill">${tag}</span><strong>${d.title}</strong></div>
+            <div class="diag-reason">${d.reason}</div>
+            <div class="diag-tip">建议：${d.suggestion}</div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  private tickSimulation(dt: number): SimulationSnapshot | null {
+    const doc = this.engine.getDocument();
+    if (!this.running) {
+      this.audio.setPiezoBuzzer(0, 2200);
+      return this.lastSnap;
+    }
+
+    const subSteps = 4;
+    const subDt = Math.min(0.004, Math.max(0.0005, dt / subSteps));
+    let snap: SimulationSnapshot | null = null;
+
+    for (let s = 0; s < subSteps; s++) {
+      snap = this.solver.step(doc, subDt, this.psu, this.sigGen);
+
+      const vCh1 = this.sampleEndpointVoltage(snap, this.scopeCfg.ch1Probe);
+      const vCh2 = this.sampleEndpointVoltage(snap, this.scopeCfg.ch2Probe);
+      if (this.scopeCfg.running) {
+        this.scope.pushSample({ t: snap.time, ch1: vCh1, ch2: vCh2 });
+      }
+
+      const vRed = this.sampleEndpointVoltage(snap, this.dmm.redProbe);
+      const vBlk = this.sampleEndpointVoltage(snap, this.dmm.blackProbe);
+      if (vRed !== null && vBlk !== null) {
+        this.dmmHistory.push(vRed - vBlk);
+        if (this.dmmHistory.length > 240) this.dmmHistory.shift();
+      }
+    }
+
+    if (!snap) return null;
+    this.lastSnap = snap;
+    this.psu.actualVoltage = snap.psuActualVoltage;
+    this.psu.actualCurrent = snap.psuActualCurrent;
+    this.psu.inCurrentLimit = snap.psuInCC;
+
+    if (this.scopeCfg.running && this.openTool === 'scope') {
+      this.scope.render(this.scopeCfg);
+    }
+
+    // Live audio triggers: Relay mechanical clack, Piezo Buzzer tone, Overcurrent spark pop!
+    let maxBuzVol = 0;
+    let buzFreq = 2200;
+    for (const comp of doc.components) {
+      const rt = snap.components.get(comp.id);
+      if (!rt) continue;
+      if (comp.type === 'relay') {
+        const en = Boolean(rt.relayEnergized);
+        const prev = this.prevRelayStates.get(comp.id);
+        if (prev !== undefined && prev !== en) {
+          this.audio.playRelayClack(en);
+        }
+        this.prevRelayStates.set(comp.id, en);
+      } else if (comp.type === 'buzzer' && (rt.buzzerVolume ?? 0) > maxBuzVol) {
+        maxBuzVol = rt.buzzerVolume ?? 0;
+        buzFreq = rt.buzzerFreq ?? 2200;
+      }
+    }
+    this.audio.setPiezoBuzzer(maxBuzVol, buzFreq);
+
+    if (snap.diagnostics.some((d) => d.severity === 'fault' || d.severity === 'overlimit')) {
+      this.audio.playSparkPop();
+    }
+
+    this.uiRefreshAccum += dt;
+    if (this.uiRefreshAccum >= 0.1) {
+      this.uiRefreshAccum = 0;
+      this.refreshInstrumentReadouts(snap);
+      this.refreshQuickBarMetric(snap);
+      this.renderDiagnostics(snap);
+
+      // Evaluate active interactive challenge live!
+      if (this.activeChallenge && !this.challengeSolved) {
+        const res = this.activeChallenge.checkSolved(doc, snap);
+        this.updateChallengeHudTelemetry(res.progressText);
+        if (!this.activeChallenge.requiresVerifyClick && res.solved) {
+          this.markChallengeSolved(res.progressText);
+        }
+      }
+    }
+
+    return snap;
+  }
+
+  private sampleEndpointVoltage(snap: SimulationSnapshot, ep: WireEndpoint | null): number | null {
+    if (!ep) return null;
+    const nodeId = snap.endpointToNode.get(endpointKey(ep));
+    if (nodeId === undefined) return null;
+    return snap.nodeVoltages.get(nodeId) ?? 0;
+  }
+
+  private measurePassiveResistance(red: WireEndpoint, black: WireEndpoint): {
+    liveWarning: boolean;
+    ohms: number;
+  } {
+    const doc = this.engine.getDocument();
+    const vLive =
+      this.lastSnap
+        ? Math.abs(
+            (this.sampleEndpointVoltage(this.lastSnap, red) ?? 0) -
+            (this.sampleEndpointVoltage(this.lastSnap, black) ?? 0)
+          )
+        : 0;
+    if (vLive > 0.45) return { liveWarning: true, ohms: Infinity };
+
+    const passiveDoc: CircuitDocument = JSON.parse(JSON.stringify(doc));
+    for (const c of passiveDoc.components) {
+      if (c.type === 'dc_source' || c.type === 'battery') c.params.voltage = 0;
+      if (c.type === 'ac_source') c.params.amplitude = 0;
+    }
+    const meterId = '__dmm_test_src';
+    passiveDoc.components.push({
+      id: meterId,
+      type: 'dc_source',
+      label: 'DMM',
+      position: [0, 0, 0],
+      rotationY: 0,
+      params: { voltage: 1.0 },
+    });
+    passiveDoc.wires.push(
+      { id: '__dmm_w1', from: { kind: 'pin', componentId: meterId, pinId: 'pos' }, to: red, color: '#ef4444' },
+      { id: '__dmm_w2', from: { kind: 'pin', componentId: meterId, pinId: 'neg' }, to: black, color: '#1e293b' }
+    );
+
+    const net = buildNetlist(passiveDoc);
+    if (net.endpointToNode.get(endpointKey(red)) === net.endpointToNode.get(endpointKey(black))) {
+      return { liveWarning: false, ohms: 0.05 };
+    }
+    const snap = new CircuitSolver().step(
+      passiveDoc,
+      0.01,
+      { ...this.psu, enabled: false },
+      { ...this.sigGen, enabled: false }
+    );
+    const iTest = Math.abs(snap.components.get(meterId)?.current ?? 0);
+    if (iTest < 1e-8) return { liveWarning: false, ohms: Infinity };
+    return { liveWarning: false, ohms: Math.max(0, 1.0 / iTest - 0.06) };
+  }
+
+  private refreshInstrumentReadouts(snap: SimulationSnapshot): void {
+    const pW = this.psu.actualVoltage * this.psu.actualCurrent;
+    this.psuReadoutEl.textContent = `${this.psu.actualVoltage.toFixed(2)} V  ·  ${this.psu.actualCurrent.toFixed(3)} A  ·  ${pW.toFixed(2)} W`;
+    this.psuModeEl.textContent = !this.psu.enabled ? 'OFF' : this.psu.inCurrentLimit ? 'CC 限流' : 'CV 恒压';
+    this.psuModeEl.className = `psu-badge ${!this.psu.enabled ? 'off' : this.psu.inCurrentLimit ? 'cc' : 'cv'}`;
+
+    const winSec = (this.scopeCfg.timebaseMsPerDiv * 10) / 1000;
+    const stats = this.scope.getStats(winSec);
+    const s1 =
+      stats.ch1Avg !== null
+        ? `CH1 Vpp:${stats.ch1Vpp!.toFixed(2)}V${stats.ch1Freq ? ` ${stats.ch1Freq.toFixed(1)}Hz` : ''}`
+        : 'CH1: 未接入';
+    const s2 =
+      stats.ch2Avg !== null
+        ? `CH2 Vpp:${stats.ch2Vpp!.toFixed(2)}V`
+        : 'CH2: 未接入';
+    this.scopeStatsEl.textContent = `${s1}  |  ${s2}`;
+
+    this.dmmBeepEl.classList.add('hidden');
+    let beepOn = false;
+
+    if (this.dmm.mode === 'dca') {
+      const targetCompId = this.dmm.redProbe?.componentId ?? this.engine.getSelectedCompId();
+      const rt = targetCompId ? snap.components.get(targetCompId) : undefined;
+      if (!rt) {
+        this.dmmReadoutEl.textContent = '--- mA';
+        this.dmmSubEl.textContent = '挂载红表笔或点击元件测支路电流';
+      } else {
+        const a = rt.current;
+        this.dmmReadoutEl.textContent = Math.abs(a) >= 1 ? `${a.toFixed(3)} A` : `${(a * 1000).toFixed(2)} mA`;
+        this.dmmSubEl.textContent = `支路电流 (${targetCompId})`;
+      }
+      this.audio.setContinuityBeep(false);
+      return;
+    }
+
+    if (!this.dmm.redProbe || !this.dmm.blackProbe) {
+      this.dmmReadoutEl.textContent = 'OL / --';
+      this.dmmSubEl.textContent = '请同时挂载红(+)与黑(-)表笔';
+      this.audio.setContinuityBeep(false);
+      return;
+    }
+
+    if (this.dmm.mode === 'dcv') {
+      const diff = (this.sampleEndpointVoltage(snap, this.dmm.redProbe) ?? 0) - (this.sampleEndpointVoltage(snap, this.dmm.blackProbe) ?? 0);
+      this.dmmReadoutEl.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(3)} V`;
+      this.dmmSubEl.textContent = '直流电压 V(+) - V(-)';
+    } else if (this.dmm.mode === 'acv') {
+      if (this.dmmHistory.length < 4) {
+        this.dmmReadoutEl.textContent = '0.000 Vrms';
+      } else {
+        const mean = this.dmmHistory.reduce((a, b) => a + b, 0) / this.dmmHistory.length;
+        const rms = Math.sqrt(this.dmmHistory.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / this.dmmHistory.length);
+        this.dmmReadoutEl.textContent = `${rms.toFixed(3)} Vrms`;
+      }
+      this.dmmSubEl.textContent = '交流有效值 (True RMS)';
+    } else {
+      const { liveWarning, ohms } = this.measurePassiveResistance(this.dmm.redProbe, this.dmm.blackProbe);
+      if (liveWarning) {
+        this.dmmReadoutEl.textContent = 'LIVE !';
+        this.dmmSubEl.textContent = '检测到带电电位，请关闭电源测阻';
+      } else if (!Number.isFinite(ohms) || ohms > 9.9e6) {
+        this.dmmReadoutEl.textContent = 'OL (开路)';
+        this.dmmSubEl.textContent = this.dmm.mode === 'continuity' ? '未导通' : '等效电阻 > 10 MΩ';
+      } else {
+        const fmt = ohms >= 1e6 ? `${(ohms / 1e6).toFixed(2)} MΩ` : ohms >= 1e3 ? `${(ohms / 1e3).toFixed(2)} kΩ` : `${ohms.toFixed(1)} Ω`;
+        this.dmmReadoutEl.textContent = fmt;
+        if (this.dmm.mode === 'continuity' && ohms < 50) {
+          this.dmmBeepEl.classList.remove('hidden');
+          this.dmmSubEl.textContent = '低阻导通 (< 50 Ω)';
+          beepOn = true;
+        } else {
+          this.dmmSubEl.textContent = '两点间等效阻值';
+        }
+      }
+    }
+    this.audio.setContinuityBeep(beepOn);
+  }
+
+  private refreshQuickBarMetric(snap: SimulationSnapshot): void {
+    const metricEl = this.quickBarEl.querySelector('#cl-qb-metric');
+    if (!metricEl) return;
+    const compId = this.engine.getSelectedCompId();
+    if (compId) {
+      const rt = snap.components.get(compId);
+      if (rt) metricEl.textContent = rt.statusText;
+      return;
+    }
+    const wireId = this.engine.getSelectedWireId();
+    if (wireId) {
+      const ws = snap.wires.get(wireId);
+      if (ws) metricEl.textContent = `${ws.nodeVoltage.toFixed(2)}V · ${(ws.current * 1000).toFixed(1)}mA`;
+    }
+  }
+
+  private attachProbe(slot: Exclude<ProbeTargetSlot, null>, ep: WireEndpoint): void {
+    if (slot === 'dmmRed') this.dmm.redProbe = ep;
+    else if (slot === 'dmmBlack') this.dmm.blackProbe = ep;
+    else if (slot === 'scopeCh1') this.scopeCfg.ch1Probe = ep;
+    else if (slot === 'scopeCh2') this.scopeCfg.ch2Probe = ep;
+    this.probeBannerEl.classList.add('hidden');
+    this.audio.playWireSnap();
+    this.syncProbesTo3D();
+  }
+
+  private syncProbesTo3D(): void {
+    this.engine.syncProbes({
+      dmmRed: this.dmm.redProbe,
+      dmmBlack: this.dmm.blackProbe,
+      scopeCh1: this.scopeCfg.ch1Probe,
+      scopeCh2: this.scopeCfg.ch2Probe,
+    });
+  }
+
+  private quickToggleComponent(compId: string, forceState?: boolean): void {
+    const comp = this.engine.getDocument().components.find((c) => c.id === compId);
+    if (!comp) return;
+    if (comp.type === 'switch') {
+      const next = forceState !== undefined ? forceState : !comp.params.closed;
+      comp.params.closed = next;
+      this.audio.playSwitchClick(next);
+      this.onDocumentChanged();
+      this.renderQuickBar();
+    } else if (comp.type === 'pushbutton') {
+      const next = forceState !== undefined ? forceState : !comp.params.pressed;
+      comp.params.pressed = next;
+      this.audio.playSwitchClick(next);
+      this.onDocumentChanged();
+      this.renderQuickBar();
+    }
+  }
+
+  private onDocumentChanged(): void {
+    this.syncProbesTo3D();
+    if (!this.running) {
+      const snap = this.solver.step(this.engine.getDocument(), 0.001, this.psu, this.sigGen);
+      this.lastSnap = snap;
+      this.renderDiagnostics(snap);
+    }
+  }
+
+  private showHoverHint(text: string | null, x: number, y: number): void {
+    if (!text) {
+      this.hoverHintEl.classList.add('hidden');
+      return;
+    }
+    this.hoverHintEl.textContent = text;
+    this.hoverHintEl.style.left = `${x + 14}px`;
+    this.hoverHintEl.style.top = `${y - 12}px`;
+    this.hoverHintEl.classList.remove('hidden');
+  }
+
+  private setDmmMode(mode: MultimeterMode): void {
+    this.dmm.mode = mode;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-mode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.dmmMode === mode);
+    });
+  }
+
+  private syncPsuInputs(): void {
+    (this.rootEl.querySelector('#cl-psu-v') as HTMLInputElement).value = String(this.psu.targetVoltage);
+    (this.rootEl.querySelector('#cl-psu-i') as HTMLInputElement).value = String(this.psu.currentLimit);
+    this.rootEl.querySelector('#cl-psu-v-label')!.textContent = `${this.psu.targetVoltage.toFixed(1)} V`;
+    this.rootEl.querySelector('#cl-psu-i-label')!.textContent = `${this.psu.currentLimit.toFixed(2)} A`;
+    const btn = this.rootEl.querySelector<HTMLButtonElement>('#cl-psu-power')!;
+    btn.classList.toggle('active', this.psu.enabled);
+    btn.textContent = this.psu.enabled ? 'ON' : 'OFF';
+  }
+
+  private syncSigGenInputs(): void {
+    (this.rootEl.querySelector('#cl-gen-f') as HTMLInputElement).value = String(this.sigGen.frequency);
+    (this.rootEl.querySelector('#cl-gen-a') as HTMLInputElement).value = String(this.sigGen.amplitude);
+    (this.rootEl.querySelector('#cl-gen-o') as HTMLInputElement).value = String(this.sigGen.dcOffset);
+    (this.rootEl.querySelector('#cl-gen-d') as HTMLInputElement).value = String(this.sigGen.dutyCycle);
+    this.rootEl.querySelector('#cl-gen-f-label')!.textContent = `${this.sigGen.frequency.toFixed(1)} Hz`;
+    this.rootEl.querySelector('#cl-gen-a-label')!.textContent = `${this.sigGen.amplitude.toFixed(1)} V`;
+    this.rootEl.querySelector('#cl-gen-o-label')!.textContent = `${this.sigGen.dcOffset.toFixed(1)} V`;
+    this.rootEl.querySelector('#cl-gen-d-label')!.textContent = `${this.sigGen.dutyCycle}%`;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-wave]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.wave === this.sigGen.waveform);
+    });
+    const btn = this.rootEl.querySelector<HTMLButtonElement>('#cl-gen-power')!;
+    btn.classList.toggle('active', this.sigGen.enabled);
+    btn.textContent = this.sigGen.enabled ? 'ON' : 'OFF';
+  }
+
+  private bindUiEvents(): void {
+    const leftPanel = this.rootEl.querySelector<HTMLElement>('#cl-panel-left')!;
+    this.rootEl.querySelector('#cl-collapse-left')!.addEventListener('click', () => {
+      leftPanel.classList.toggle('collapsed');
+    });
+
+    // Left drawer tabs (Library / 14 Experiments / 5 Challenges)
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-left-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = btn.dataset.leftTab!;
+        this.rootEl.querySelectorAll('[data-left-tab]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.rootEl.querySelectorAll<HTMLElement>('[data-left-pane]').forEach((p) => {
+          p.classList.toggle('active', p.dataset.leftPane === t);
+        });
+      });
+    });
+
+    // Top-right on-demand Floating Instrument Launcher Bar
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-open-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.openTool as FloatingToolId;
+        this.setOpenTool(this.openTool === id ? null : id);
+      });
+    });
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-close-tool]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setOpenTool(null));
+    });
+
+    // Sound Mute Toggle
+    const soundBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-sound')!;
+    soundBtn.addEventListener('click', () => {
+      const nextMuted = !this.audio.isMuted();
+      this.audio.setMuted(nextMuted);
+      soundBtn.classList.toggle('active', !nextMuted);
+    });
+
+    // Library search & filters
+    this.rootEl.querySelector<HTMLInputElement>('#cl-lib-search')!.addEventListener('input', (e) => {
+      this.searchQuery = (e.target as HTMLInputElement).value;
+      this.renderLibrary();
+    });
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeCategoryFilter = btn.dataset.cat as ComponentCategory | 'all';
+        this.rootEl.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderLibrary();
+      });
+    });
+
+    // Probe placement
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-place-probe]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slot = btn.dataset.placeProbe as Exclude<ProbeTargetSlot, null>;
+        this.engine.setPendingProbeSlot(slot);
+        this.probeBannerEl.classList.remove('hidden');
+      });
+    });
+    this.rootEl.querySelector('#cl-cancel-probe')!.addEventListener('click', () => {
+      this.engine.setPendingProbeSlot(null);
+      this.probeBannerEl.classList.add('hidden');
+    });
+
+    // DMM / Scope / PSU / SigGen bindings
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-mode]').forEach((b) => {
+      b.addEventListener('click', () => this.setDmmMode(b.dataset.dmmMode as MultimeterMode));
+    });
+    this.rootEl.querySelector('#cl-dmm-clear')!.addEventListener('click', () => {
+      this.dmm.redProbe = null;
+      this.dmm.blackProbe = null;
+      this.dmmHistory.length = 0;
+      this.syncProbesTo3D();
+    });
+
+    // Electude-style 1-Click Black Lead to Chassis Ground (GND)!
+    this.rootEl.querySelector('#cl-dmm-gnd')!.addEventListener('click', () => {
+      const doc = this.engine.getDocument();
+      const gndComp = doc.components.find((c) => c.type === 'ground');
+      const srcComp = doc.components.find(
+        (c) => c.type === 'battery' || c.type === 'dc_source' || c.type === 'bench_psu'
+      );
+      if (gndComp) {
+        this.dmm.blackProbe = { kind: 'pin', componentId: gndComp.id, pinId: 'gnd' };
+      } else if (srcComp) {
+        this.dmm.blackProbe = { kind: 'pin', componentId: srcComp.id, pinId: 'neg' };
+      }
+      this.syncProbesTo3D();
+      this.audio.playWireSnap();
+    });
+
+    // Challenge Category Filter Chips
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-ch-filter]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.challengeFilter = btn.dataset.chFilter as ChallengeFilter;
+        this.rootEl.querySelectorAll('[data-ch-filter]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderChallengeList();
+      });
+    });
+
+    const scopeRunBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-run')!;
+    scopeRunBtn.addEventListener('click', () => {
+      this.scopeCfg.running = !this.scopeCfg.running;
+      scopeRunBtn.classList.toggle('active', this.scopeCfg.running);
+      scopeRunBtn.textContent = this.scopeCfg.running ? 'RUN' : 'STOP';
+    });
+    this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-tb')!.addEventListener('change', (e) => {
+      this.scopeCfg.timebaseMsPerDiv = Number((e.target as HTMLSelectElement).value);
+    });
+    this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v1')!.addEventListener('change', (e) => {
+      this.scopeCfg.ch1VPerDiv = Number((e.target as HTMLSelectElement).value);
+    });
+    this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v2')!.addEventListener('change', (e) => {
+      this.scopeCfg.ch2VPerDiv = Number((e.target as HTMLSelectElement).value);
+    });
+    this.rootEl.querySelector('#cl-scope-clear')!.addEventListener('click', () => this.scope.clear());
+
+    this.rootEl.querySelector('#cl-psu-power')!.addEventListener('click', () => {
+      this.psu.enabled = !this.psu.enabled;
+      this.syncPsuInputs();
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-psu-v')!.addEventListener('input', (e) => {
+      this.psu.targetVoltage = Number((e.target as HTMLInputElement).value);
+      this.syncPsuInputs();
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-psu-i')!.addEventListener('input', (e) => {
+      this.psu.currentLimit = Number((e.target as HTMLInputElement).value);
+      this.syncPsuInputs();
+    });
+
+    this.rootEl.querySelector('#cl-gen-power')!.addEventListener('click', () => {
+      this.sigGen.enabled = !this.sigGen.enabled;
+      this.syncSigGenInputs();
+    });
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-wave]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.sigGen.waveform = b.dataset.wave as WaveformType;
+        this.syncSigGenInputs();
+      });
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-gen-f')!.addEventListener('input', (e) => {
+      this.sigGen.frequency = Number((e.target as HTMLInputElement).value);
+      this.syncSigGenInputs();
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-gen-a')!.addEventListener('input', (e) => {
+      this.sigGen.amplitude = Number((e.target as HTMLInputElement).value);
+      this.syncSigGenInputs();
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-gen-o')!.addEventListener('input', (e) => {
+      this.sigGen.dcOffset = Number((e.target as HTMLInputElement).value);
+      this.syncSigGenInputs();
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-gen-d')!.addEventListener('input', (e) => {
+      this.sigGen.dutyCycle = Number((e.target as HTMLInputElement).value);
+      this.syncSigGenInputs();
+    });
+
+    // Bottom Dock Controls
+    const runBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-run')!;
+    runBtn.addEventListener('click', () => {
+      this.running = !this.running;
+      this.engine.setSimRunning(this.running);
+      runBtn.classList.toggle('active', this.running);
+      runBtn.innerHTML = this.running
+        ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> 运行'
+        : '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg> 暂停';
+    });
+    this.rootEl.querySelector('#cl-btn-reset-sim')!.addEventListener('click', () => {
+      this.solver.reset();
+      this.scope.clear();
+    });
+    this.rootEl.querySelector('#cl-btn-undo')!.addEventListener('click', () => {
+      if (this.engine.undo()) this.audio.playSwitchClick(false);
+    });
+    this.rootEl.querySelector('#cl-btn-redo')!.addEventListener('click', () => {
+      if (this.engine.redo()) this.audio.playSwitchClick(true);
+    });
+    this.rootEl.querySelector('#cl-btn-viewmode')!.addEventListener('click', () => {
+      this.engine.setTopDownMode(!this.engine.isTopDownMode());
+    });
+    this.rootEl.querySelector('#cl-btn-wire-mode')!.addEventListener('click', () => {
+      this.engine.setWireMode(!this.engine.isWireMode());
+      this.audio.playSwitchClick(this.engine.isWireMode());
+    });
+    this.rootEl.querySelector('#cl-btn-cam-reset')!.addEventListener('click', () => {
+      this.engine.resetCamera();
+    });
+
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-flow]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.setFlowMode(btn.dataset.flow as CurrentFlowMode);
+        this.rootEl.querySelectorAll('[data-flow]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    const heatBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-heatmap')!;
+    heatBtn.addEventListener('click', () => {
+      this.voltageHeatmap = !this.voltageHeatmap;
+      heatBtn.classList.toggle('active', this.voltageHeatmap);
+      this.engine.setVoltageHeatmap(this.voltageHeatmap);
+    });
+
+    const tagsBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-tags')!;
+    tagsBtn.addEventListener('click', () => {
+      this.labelsOn = !this.labelsOn;
+      tagsBtn.classList.toggle('active', this.labelsOn);
+      this.engine.setLabelsVisible(this.labelsOn);
+    });
+
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-wire-color]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.setActiveWireColor(btn.dataset.wireColor!);
+        this.rootEl.querySelectorAll('[data-wire-color]').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+
+    const bbBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-breadboard')!;
+    const bbXrayBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-bb-xray')!;
+    bbBtn.addEventListener('click', () => {
+      const next = !this.engine.getDocument().breadboardEnabled;
+      this.engine.setBreadboardEnabled(next);
+      this.syncBreadboardButtons(next);
+    });
+    bbXrayBtn.addEventListener('click', () => {
+      const next = !this.engine.breadboard.isXray();
+      this.engine.setBreadboardXray(next);
+      bbXrayBtn.classList.toggle('active', next);
+    });
+
+    this.rootEl.querySelector('#cl-btn-rotate')!.addEventListener('click', () => this.engine.rotateSelected());
+    this.rootEl.querySelector('#cl-btn-dup')!.addEventListener('click', () => this.engine.duplicateSelected());
+    this.rootEl.querySelector('#cl-btn-del')!.addEventListener('click', () => this.engine.deleteSelected());
+    this.rootEl.querySelector('#cl-btn-clear')!.addEventListener('click', () => {
+      this.solver.reset();
+      this.scope.clear();
+      this.engine.clearWorkbench();
+    });
+
+    this.rootEl.querySelector('#cl-btn-save')!.addEventListener('click', () => {
+      const doc = this.engine.getDocument();
+      const json = JSON.stringify(doc, null, 2);
+      try { localStorage.setItem(STORAGE_KEY, json); } catch { /* ignore */ }
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${doc.name || 'autolab-circuit'}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+
+    const fileInput = this.rootEl.querySelector<HTMLInputElement>('#cl-file-input')!;
+    this.rootEl.querySelector('#cl-btn-load')!.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text()) as CircuitDocument;
+        if (parsed && Array.isArray(parsed.components) && Array.isArray(parsed.wires)) {
+          this.solver.reset();
+          this.scope.clear();
+          this.engine.loadDocument(parsed);
+          this.syncBreadboardButtons(Boolean(parsed.breadboardEnabled));
+        }
+      } catch { /* ignore */ }
+      fileInput.value = '';
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (this.rootEl.classList.contains('hidden')) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) this.engine.redo();
+        else this.engine.undo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        this.engine.redo();
+      } else if (e.key === 'r' || e.key === 'R') {
+        this.engine.rotateSelected();
+      } else if (e.key === 'w' || e.key === 'W') {
+        this.engine.setWireMode(!this.engine.isWireMode());
+        this.audio.playSwitchClick(this.engine.isWireMode());
+      } else if (e.key === 'v' || e.key === 'V') {
+        this.engine.setTopDownMode(!this.engine.isTopDownMode());
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        this.engine.deleteSelected();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        this.engine.duplicateSelected();
+      } else if (e.key === 'Escape') {
+        const cancelledActive = this.engine.cancelWiring();
+        if (!cancelledActive && this.engine.isWireMode()) {
+          this.engine.setWireMode(false);
+        }
+        this.engine.setPendingProbeSlot(null);
+        this.probeBannerEl.classList.add('hidden');
+      }
+    });
+  }
+}
