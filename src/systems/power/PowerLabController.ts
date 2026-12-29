@@ -1,4 +1,8 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { autoSound } from '../../game/AutoSoundEngine';
+import { garageCareer } from '../../game/GarageCareer';
+import { repairJuice } from '../../game/RepairJuiceFX';
+import { BenchThermalHighlighter } from '../../game/thermalHelper';
 import type { ClipAxis } from '../../types/lab';
 import { POWER_PARTS_CATALOG, POWER_PART_ORDER, POWER_TEST_POINTS } from './powerCatalog';
 import { PowerLabEngine } from './PowerLabEngine';
@@ -39,6 +43,7 @@ export class PowerLabController {
   private readonly physics = new PowerPhysicsEngine();
   private readonly scope: PowerOscilloscope;
   private readonly audio = new LabAudioEngine();
+  private readonly thermal = new BenchThermalHighlighter<PowerPartId>();
 
   private openTool: PowerToolId | null = null;
   private dmmMode: 'dcv' | 'acv' = 'dcv';
@@ -109,9 +114,42 @@ export class PowerLabController {
     this.engine.setLabelsVisible(false);
     this.engine.setTestPointsVisible(false);
     this.setOpenTool(null);
+    garageCareer.subscribe(() => this.syncThermal());
     if (window.matchMedia('(max-width: 860px)').matches) {
       this.rootEl.querySelector('#pw-panel-left')?.classList.add('collapsed');
     }
+  }
+
+  public launchWorkOrderById(woId: string): void {
+    const wo = POWER_WORK_ORDERS.find((x) => x.id === woId);
+    if (wo) this.startWorkOrder(wo);
+  }
+
+  public runObdScan(): void {
+    autoSound.playObdScan();
+    const dtcMap: Record<Exclude<PowerFaultId, 'none'>, string> = {
+      starter_fuse_open: 'P0615 起动机继电器控制供电开路 (ST 40A)',
+      alt_main_fuse_open: 'P0562 系统蓄电池充电电压过低 (B+ 100A开路)',
+      ground_strap_corroded: 'P0560 主搭铁压降过大 (>1.5V)',
+      regulator_brush_open: 'P0620 发电机励磁 F/DF 回路开路',
+      regulator_shorted_full: 'P0563 系统充电电压过高 (>16V 失控)',
+      rectifier_diode_open: 'P0625 发电机输出交流纹波超标 (整流管击穿)',
+      solenoid_contact_burnt: 'P0617 起动机电磁开关主触点接触不良',
+    };
+    const active = Array.from(this.physics.activeFaults).filter((f): f is Exclude<PowerFaultId, 'none'> => f !== 'none');
+    if (active.length === 0) {
+      repairJuice.toast('🔍 OBD-II 扫描完成：0 故障码', '蓄电池充电与起动系统电气状态健康', 'emerald');
+    } else {
+      repairJuice.toast(`🔍 检出 ${active.length} 个电源系统故障码`, active.map((f) => dtcMap[f]).join(' ｜ '), 'rose');
+    }
+  }
+
+  public syncThermal(): void {
+    const faultyParts = new Set<PowerPartId>();
+    for (const f of this.physics.activeFaults) {
+      if (f !== 'none') faultyParts.add(REPAIR_ACTION_LABELS[f].partId);
+    }
+    this.thermal.sync(this.engine.bench.parts, faultyParts);
   }
 
   public setActive(active: boolean): void {
@@ -344,16 +382,21 @@ export class PowerLabController {
     });
     this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-pw-repair]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const fid = btn.dataset.pwRepair as PowerFaultId;
-        const wasFaulty = this.physics.activeFaults.has(fid);
-        this.physics.activeFaults.delete(fid);
-        this.audio.playSwitchClick(true);
-        if (this.activeWo && !this.woSolved) {
-          this.woRepairCount++;
-        }
-        this.renderFaultInjector();
-        btn.textContent = wasFaulty ? '✓ 已换全新备件（故障消除）' : '✓ 已更换全新备件';
+        const fid = btn.dataset.pwRepair as Exclude<PowerFaultId, 'none'>;
         btn.disabled = true;
+        const cleanName = REPAIR_ACTION_LABELS[fid].label.replace('🔧 更换', '');
+        repairJuice.runWrenchSwap(cleanName, garageCareer.hasUpgrade('impact_wrench'), () => {
+          const wasFaulty = this.physics.activeFaults.has(fid);
+          this.physics.activeFaults.delete(fid);
+          this.syncThermal();
+          if (this.activeWo && !this.woSolved) {
+            this.woRepairCount++;
+            if (!wasFaulty) garageCareer.penalizeWrongPart(cleanName);
+            else repairJuice.floatText('✓ 故障已精准排除！', 'good');
+          }
+          this.renderFaultInjector();
+          btn.textContent = wasFaulty ? '✓ 已换全新原厂件（故障消除）' : '✓ 已更换全新备件';
+        });
       });
     });
   }
@@ -437,6 +480,7 @@ export class PowerLabController {
       faults: wo.initialFaults,
     });
     this.scope.clear();
+    this.syncThermal();
     this.syncDockControls();
     this.renderWorkOrderList();
     this.renderFaultInjector();
@@ -572,9 +616,16 @@ export class PowerLabController {
           try { localStorage.setItem(POWER_STARS_KEY, JSON.stringify(this.woStars)); } catch { /* ignore */ }
         }
         this.audio.playSuccessChime();
+        garageCareer.recordWorkOrderWin({
+          id: wo.id,
+          bay: 'power',
+          stars,
+          hintsUsed: this.woHintsRevealed,
+        });
         this.renderWorkOrderList();
       } else {
-        this.audio.playSparkPop();
+        autoSound.playWrongBuzz();
+        repairJuice.microShake();
       }
       this.renderWorkOrderHud();
     });
@@ -652,14 +703,18 @@ export class PowerLabController {
 
     const t = this.physics.step(dt);
 
-    // Audible relay clicks when Starter or Main relay transitions!
+    // Audible solenoid clack & rhythmic cranking sound!
     if (t.relayStarterOn !== this.prevRelayStarter) {
       this.prevRelayStarter = t.relayStarterOn;
-      this.audio.playRelayClack(t.relayStarterOn);
+      if (t.relayStarterOn) autoSound.playSolenoidClack();
+      else this.audio.playRelayClack(false);
     }
     if (t.relayMainOn !== this.prevRelayMain) {
       this.prevRelayMain = t.relayMainOn;
       this.audio.playRelayClack(t.relayMainOn);
+    }
+    if (t.cranking) {
+      autoSound.tickCranking(t.batteryTerminalV);
     }
 
     this.scope.pushAndDraw(t);

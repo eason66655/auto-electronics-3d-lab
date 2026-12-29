@@ -1,4 +1,5 @@
 import { LabAudioEngine } from '../audio/LabAudioEngine';
+import { garageCareer } from '../../game/GarageCareer';
 import {
   CHALLENGES_CATALOG,
   type LabChallenge,
@@ -219,6 +220,16 @@ export class CircuitLabController {
     if (!active) {
       this.audio.setContinuityBeep(false);
       this.audio.setPiezoBuzzer(0, 2200);
+    }
+  }
+
+  public launchChallengeById(chId: string): void {
+    const ch = CHALLENGES_CATALOG.find((x) => x.id === chId);
+    if (ch) {
+      this.startChallenge(ch);
+      if (window.matchMedia('(max-width: 860px)').matches) {
+        this.rootEl.querySelector('#cl-panel-left')?.classList.add('collapsed');
+      }
     }
   }
 
@@ -785,6 +796,12 @@ export class CircuitLabController {
     if (!this.challengeAlreadyCelebrated) {
       this.challengeAlreadyCelebrated = true;
       this.audio.playSuccessChime();
+      garageCareer.recordWorkOrderWin({
+        id: ch.id,
+        bay: 'circuits',
+        stars,
+        hintsUsed: this.challengeHintsRevealed,
+      });
     }
     this.renderChallengeList();
     this.renderChallengeHudShell(summaryText);

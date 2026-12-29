@@ -1,4 +1,8 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { autoSound } from '../../game/AutoSoundEngine';
+import { garageCareer } from '../../game/GarageCareer';
+import { repairJuice } from '../../game/RepairJuiceFX';
+import { BenchThermalHighlighter } from '../../game/thermalHelper';
 import type { ClipAxis } from '../../types/lab';
 import { CHASSIS_PARTS_CATALOG, CHASSIS_PART_ORDER, CHASSIS_TEST_POINTS } from './chassisCatalog';
 import { ChassisLabEngine } from './ChassisLabEngine';
@@ -38,6 +42,7 @@ export class ChassisLabController {
   private readonly physics = new ChassisPhysicsEngine();
   private readonly scope: ChassisOscilloscope;
   private readonly audio = new LabAudioEngine();
+  private readonly thermal = new BenchThermalHighlighter<ChassisPartId>();
 
   private openTool: ChassisToolId | null = null;
   private dmmMode: 'dcv' | 'hz' = 'dcv';
@@ -105,9 +110,41 @@ export class ChassisLabController {
     this.engine.setTestPointsVisible(false);
     this.syncDockControls();
     this.setOpenTool(null);
+    garageCareer.subscribe(() => this.syncThermal());
     if (window.matchMedia('(max-width: 860px)').matches) {
       this.rootEl.querySelector('#ch-panel-left')?.classList.add('collapsed');
     }
+  }
+
+  public launchWorkOrderById(woId: string): void {
+    const wo = CHASSIS_WORK_ORDERS.find((x) => x.id === woId);
+    if (wo) this.startWorkOrder(wo);
+  }
+
+  public runObdScan(): void {
+    autoSound.playObdScan();
+    const dtcMap: Record<Exclude<ChassisFaultId, 'none'>, string> = {
+      wss_fl_open: 'C0031 左前轮速传感器信号电路开路',
+      abs_pump_fuse_open: 'C0110 ABS 回油泵电机 40A 主供电故障',
+      hcu_outlet_stuck: 'C0121 左前常闭出液电磁阀线圈开路/卡滞',
+      yrs_sensor_fault: 'C0196 ESC 横摆角速度 IMU 传感器失效',
+      eps_torque_fault: 'C0545 EPS 转向管柱扭矩传感器 T1/T2 校验失常',
+      eps_motor_open: 'C0550 EPS 无刷助力电机驱动回路开路',
+    };
+    const active = Array.from(this.physics.activeFaults).filter((f): f is Exclude<ChassisFaultId, 'none'> => f !== 'none');
+    if (active.length === 0) {
+      repairJuice.toast('🔍 OBD-II 扫描完成：0 故障码', 'ABS / ESC / EPS 底盘电控全部健康', 'emerald');
+    } else {
+      repairJuice.toast(`🔍 检出 ${active.length} 个底盘故障码`, active.map((f) => dtcMap[f]).join(' ｜ '), 'rose');
+    }
+  }
+
+  public syncThermal(): void {
+    const faultyParts = new Set<ChassisPartId>();
+    for (const f of this.physics.activeFaults) {
+      if (f !== 'none') faultyParts.add(CHASSIS_REPAIR_ACTIONS[f].partId);
+    }
+    this.thermal.sync(this.engine.bench.parts, faultyParts);
   }
 
   public setActive(active: boolean): void {
@@ -337,14 +374,21 @@ export class ChassisLabController {
     this.inspectorEl.querySelector('#ch-insp-focus')?.addEventListener('click', () => this.engine.focusPart(partId));
     this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-ch-repair]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const fid = btn.dataset.chRepair as ChassisFaultId;
-        const wasFaulty = this.physics.activeFaults.has(fid);
-        this.physics.activeFaults.delete(fid);
-        this.audio.playSwitchClick(true);
-        if (this.activeWo && !this.woSolved) this.woRepairCount++;
-        this.renderFaultInjector();
-        btn.textContent = wasFaulty ? '✓ 已换全新备件（故障消除）' : '✓ 已更换全新备件';
+        const fid = btn.dataset.chRepair as Exclude<ChassisFaultId, 'none'>;
         btn.disabled = true;
+        const cleanName = CHASSIS_REPAIR_ACTIONS[fid].label.replace('🔧 更换', '');
+        repairJuice.runWrenchSwap(cleanName, garageCareer.hasUpgrade('impact_wrench'), () => {
+          const wasFaulty = this.physics.activeFaults.has(fid);
+          this.physics.activeFaults.delete(fid);
+          this.syncThermal();
+          if (this.activeWo && !this.woSolved) {
+            this.woRepairCount++;
+            if (!wasFaulty) garageCareer.penalizeWrongPart(cleanName);
+            else repairJuice.floatText('✓ 故障已精准排除！', 'good');
+          }
+          this.renderFaultInjector();
+          btn.textContent = wasFaulty ? '✓ 已换全新原厂件（故障消除）' : '✓ 已更换全新备件';
+        });
       });
     });
   }
@@ -451,6 +495,7 @@ export class ChassisLabController {
       faults: wo.initialFaults,
     });
     this.scope.clear();
+    this.syncThermal();
     this.syncDockControls();
     this.renderWorkOrderList();
     this.renderFaultInjector();
@@ -586,9 +631,16 @@ export class ChassisLabController {
           try { localStorage.setItem(CHASSIS_STARS_KEY, JSON.stringify(this.woStars)); } catch { /* ignore */ }
         }
         this.audio.playSuccessChime();
+        garageCareer.recordWorkOrderWin({
+          id: wo.id,
+          bay: 'chassis',
+          stars,
+          hintsUsed: this.woHintsRevealed,
+        });
         this.renderWorkOrderList();
       } else {
-        this.audio.playSparkPop();
+        autoSound.playWrongBuzz();
+        repairJuice.microShake();
       }
       this.renderWorkOrderHud();
     });
@@ -660,6 +712,10 @@ export class ChassisLabController {
 
   private onTick(dt: number): ChassisTelemetry {
     const t = this.physics.step(dt);
+
+    // Authentic ABS hydraulic pump chatter & locked-tire screech acoustics!
+    if (t.absActive) autoSound.tickAbsChatter();
+    if (t.wheels.some((w) => w.locked)) autoSound.tickTireScreech();
 
     if (this.openTool === 'scope') {
       this.scope.pushAndDraw(t);

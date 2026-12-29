@@ -94,6 +94,11 @@ export interface EngineTelemetry {
   sparkAdvanceDeg: number;
   mafGramsPerSec: number;
   lambdaValue: number;
+  misfiring?: boolean;
+  ckpSignalAlive?: boolean;
+  o2ClosedLoop?: boolean;
+  ignCyl1Dead?: boolean;
+  injCyl3Dead?: boolean;
 }
 
 export interface PlannedModuleInfo {

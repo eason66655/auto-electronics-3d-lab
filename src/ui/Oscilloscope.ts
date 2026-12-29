@@ -88,8 +88,10 @@ export class ECUOscilloscope {
       ctx.stroke();
     };
 
-    // CH1: CKP 60-2 Reluctor Wave (58 sine pulses + 2 missing teeth flatline per 360°)
+    const ckpAlive = telemetry.ckpSignalAlive !== false;
+    // CH1: CKP 60-2 Reluctor Wave (58 sine pulses + 2 missing teeth flatline; flatlines completely when CKP open!)
     plotTrace('#38bdf8', 20, 10, (deg720) => {
+      if (!ckpAlive) return 0;
       const deg360 = deg720 % 360;
       const toothIdx = deg360 / 6; // 0..60
       if (toothIdx >= 58) return 0; // Missing 2-tooth TDC reference gap!
@@ -98,12 +100,14 @@ export class ECUOscilloscope {
 
     // CH2: CMP Hall-Effect Phase Square Wave (repeats once per 720° crank = 360° cam)
     plotTrace('#34d399', 50, 9, (deg720) => {
+      if (!ckpAlive) return -0.7;
       const high = (deg720 >= 20 && deg720 <= 175) || (deg720 >= 410 && deg720 <= 475);
       return high ? 1 : -0.7;
     });
 
-    // CH3: Cylinder 1 Fuel Injector Low-Side PWM (12V idle -> pulls to 0V during intake -> 60V inductive spike!)
+    // CH3: Fuel Injector Low-Side PWM (flatlines on CKP stall or Injector #3 open circuit!)
     plotTrace('#f59e0b', 84, 10, (deg720) => {
+      if (!ckpAlive || telemetry.injCyl3Dead) return 0.25;
       const pulseWidthDeg = 28 + (telemetry.injectorPulseMs / 12) * 55;
       const start = 28;
       const end = start + pulseWidthDeg;
@@ -112,8 +116,9 @@ export class ECUOscilloscope {
       return 0.25; // 12V battery standby
     });
 
-    // CH4: Cylinder 1 Ignition Coil Primary IGT Trigger + Spark Discharge Ringing
+    // CH4: Cylinder 1 Ignition Coil Primary IGT Trigger (flatlines immediately on CKP stall or Coil #1 open!)
     plotTrace('#a855f7', 112, 9, (deg720) => {
+      if (!ckpAlive || telemetry.ignCyl1Dead) return -0.65;
       const ignFire = 360 - telemetry.sparkAdvanceDeg;
       const dwellStart = ignFire - 26;
       if (deg720 >= dwellStart && deg720 < ignFire) return 0.95; // Primary charging dwell

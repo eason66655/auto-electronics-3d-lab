@@ -1,4 +1,8 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { autoSound } from '../../game/AutoSoundEngine';
+import { garageCareer } from '../../game/GarageCareer';
+import { repairJuice } from '../../game/RepairJuiceFX';
+import { BenchThermalHighlighter } from '../../game/thermalHelper';
 import { CAN_PARTS_CATALOG, CAN_PART_ORDER, CAN_TEST_POINTS } from './canCatalog';
 import { CanBusPhysicsEngine } from './CanBusPhysicsEngine';
 import { CanLabEngine } from './CanLabEngine';
@@ -35,6 +39,7 @@ export class CanLabController {
   private readonly physics = new CanBusPhysicsEngine();
   private readonly scope: CanOscilloscope;
   private readonly audio = new LabAudioEngine();
+  private readonly thermal = new BenchThermalHighlighter<CanNodeId>();
 
   private openTool: CanToolId | null = null;
   private dmmMode: 'dcv' | 'ohm' = 'dcv';
@@ -102,9 +107,33 @@ export class CanLabController {
     this.engine.setTestPointsVisible(false);
     this.syncDockControls();
     this.setOpenTool(null);
+    garageCareer.subscribe(() => this.syncThermal());
     if (window.matchMedia('(max-width: 860px)').matches) {
       this.rootEl.querySelector('#cn-panel-left')?.classList.add('collapsed');
     }
+  }
+
+  public launchWorkOrderById(woId: string): void {
+    const wo = CAN_WORK_ORDERS.find((x) => x.id === woId);
+    if (wo) this.startWorkOrder(wo);
+  }
+
+  public runObdScan(): void {
+    autoSound.playObdScan();
+    const dtcs = this.physics.telemetry.dtcs;
+    if (dtcs.length === 0) {
+      repairJuice.toast('🔍 OBD-II 扫描完成：0 故障码', '高速 CAN 500kbps 网络物理层与 4 节点全部在线', 'emerald');
+    } else {
+      repairJuice.toast(`🔍 检出 ${dtcs.length} 个 CAN 网络故障码`, dtcs.map((d) => `${d.code} ${d.desc}`).join(' ｜ '), 'rose');
+    }
+  }
+
+  public syncThermal(): void {
+    const faultyParts = new Set<CanNodeId>();
+    for (const f of this.physics.activeFaults) {
+      if (f !== 'none') faultyParts.add(CAN_REPAIR_ACTIONS[f].partId);
+    }
+    this.thermal.sync(this.engine.bench.parts, faultyParts);
   }
 
   public setActive(active: boolean): void {
@@ -322,16 +351,23 @@ export class CanLabController {
     this.inspectorEl.querySelector('#cn-insp-focus')?.addEventListener('click', () => this.engine.focusPart(partId));
     this.inspectorEl.querySelectorAll<HTMLButtonElement>('[data-cn-repair]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const fid = btn.dataset.cnRepair as CanFaultId;
-        const wasFaulty = this.physics.activeFaults.has(fid);
-        this.physics.activeFaults.delete(fid);
-        if (fid === 'term_r2_open') this.physics.manualR2Installed = true;
-        this.audio.playSwitchClick(true);
-        if (this.activeWo && !this.woSolved) this.woRepairCount++;
-        this.syncDockControls();
-        this.renderFaultInjector();
-        btn.textContent = wasFaulty ? '✓ 修复完成（总线故障消除）' : '✓ 已执行检修维护';
+        const fid = btn.dataset.cnRepair as Exclude<CanFaultId, 'none'>;
         btn.disabled = true;
+        const cleanName = CAN_REPAIR_ACTIONS[fid].label.replace('🔧 ', '');
+        repairJuice.runWrenchSwap(cleanName, garageCareer.hasUpgrade('impact_wrench'), () => {
+          const wasFaulty = this.physics.activeFaults.has(fid);
+          this.physics.activeFaults.delete(fid);
+          if (fid === 'term_r2_open') this.physics.manualR2Installed = true;
+          this.syncThermal();
+          if (this.activeWo && !this.woSolved) {
+            this.woRepairCount++;
+            if (!wasFaulty) garageCareer.penalizeWrongPart(cleanName);
+            else repairJuice.floatText('✓ 总线故障已精准排除！', 'good');
+          }
+          this.syncDockControls();
+          this.renderFaultInjector();
+          btn.textContent = wasFaulty ? '✓ 修复完成（总线故障消除）' : '✓ 已执行检修维护';
+        });
       });
     });
   }
@@ -409,6 +445,7 @@ export class CanLabController {
 
     this.physics.resetState({ bitrateKbps: 500, faults: wo.initialFaults });
     this.scope.clear();
+    this.syncThermal();
     this.syncDockControls();
     this.renderWorkOrderList();
     this.renderFaultInjector();
@@ -544,9 +581,16 @@ export class CanLabController {
           try { localStorage.setItem(CAN_STARS_KEY, JSON.stringify(this.woStars)); } catch { /* ignore */ }
         }
         this.audio.playSuccessChime();
+        garageCareer.recordWorkOrderWin({
+          id: wo.id,
+          bay: 'canbus',
+          stars,
+          hintsUsed: this.woHintsRevealed,
+        });
         this.renderWorkOrderList();
       } else {
-        this.audio.playSparkPop();
+        autoSound.playWrongBuzz();
+        repairJuice.microShake();
       }
       this.renderWorkOrderHud();
     });
@@ -740,7 +784,7 @@ export class CanLabController {
     // Bottom Dock: Trigger Non-Destructive Bitwise Arbitration Demo!
     this.rootEl.querySelector('#cn-btn-arb')?.addEventListener('click', () => {
       this.physics.triggerArbitration();
-      this.audio.playSwitchClick(true);
+      autoSound.playCanPing();
     });
 
     // Bitrate 250k / 500k

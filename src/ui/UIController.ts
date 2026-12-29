@@ -1,6 +1,14 @@
 import { EMS_PART_ORDER, EMS_PARTS_CATALOG } from '../data/emsCatalog';
 import type { LabEngine } from '../engine/LabEngine';
+import { autoSound } from '../game/AutoSoundEngine';
+import { garageCareer } from '../game/GarageCareer';
+import { repairJuice } from '../game/RepairJuiceFX';
 import type { EMSSystem } from '../systems/ems/EMSSystem';
+import {
+  EMS_WORK_ORDERS,
+  type EmsVerifyResult,
+  type EmsWorkOrder,
+} from '../systems/ems/emsWorkOrders';
 import type { CameraPreset, ClipAxis, RpmPreset, SystemId } from '../types/lab';
 import { ECUOscilloscope } from './Oscilloscope';
 
@@ -62,6 +70,19 @@ export class UIController {
   private signalFlowOn = true;
   private lastTelemetryUiUpdate = 0;
 
+  // Module 01 Engine Work-Order State (5 real engine misfire / no-start tickets!)
+  private activeWo: EmsWorkOrder | null = null;
+  private woSolved = false;
+  private woHintsRevealed = 0;
+  private woHintsOpen = false;
+  private woHudCollapsed = false;
+  private woStartMs = 0;
+  private woElapsedSec = 0;
+  private woRepairCount = 0;
+  private woVerifyResult: EmsVerifyResult | null = null;
+  private readonly emsWoListEl = document.getElementById('ems-wo-list')!;
+  private readonly emsWoHudEl = document.getElementById('ems-wo-hud')!;
+
   constructor(engine: LabEngine, ems: EMSSystem, onSystemChange?: (sysId: SystemId) => void) {
     this.engine = engine;
     this.ems = ems;
@@ -73,8 +94,14 @@ export class UIController {
     this.scopeWidget.classList.add('hidden');
 
     this.renderComponentTree();
+    this.renderEmsWorkOrderList();
     this.renderSystemOverview();
     this.bindControls();
+
+    garageCareer.subscribe(() => {
+      this.ems.syncThermalGlow();
+      this.renderEmsWorkOrderList();
+    });
 
     // Auto-collapse left drawer on phones so the 3D engine gets 100% of the screen!
     if (window.matchMedia('(max-width: 860px)').matches) {
@@ -88,8 +115,33 @@ export class UIController {
       if (elapsed - this.lastTelemetryUiUpdate > 0.1) {
         this.lastTelemetryUiUpdate = elapsed;
         this.updateLiveTelemetryReadouts();
+        if (this.activeWo && !this.woSolved) {
+          this.woElapsedSec = (performance.now() - this.woStartMs) / 1000;
+          const m = this.emsWoHudEl.querySelector('#ems-wo-meta');
+          if (m) m.textContent = `⏱ ${this.fmtTime(this.woElapsedSec)} · 换件 ${this.woRepairCount}/${this.activeWo.parRepairs}`;
+        }
       }
     });
+  }
+
+  public switchToSystem(sysId: SystemId): void {
+    this.switchSystemTab(sysId);
+  }
+
+  public launchWorkOrderById(woId: string): void {
+    const wo = EMS_WORK_ORDERS.find((x) => x.id === woId);
+    if (wo) this.startEmsWorkOrder(wo);
+  }
+
+  public runObdScan(): void {
+    const dtcs = this.ems.getActiveDtcs();
+    autoSound.playObdScan();
+    if (dtcs.length === 0) {
+      repairJuice.toast('🔍 OBD-II 扫描完成：0 故障码', '发动机电控各传感器与执行器状态健康', 'emerald');
+    } else {
+      const msg = dtcs.map((d) => `${d.code} ${d.desc}`).join(' ｜ ');
+      repairJuice.toast(`🔍 OBD-II 检出 ${dtcs.length} 个发动机故障码`, msg, 'rose');
+    }
   }
 
   public handlePartSelected(partId: string | null): void {
@@ -295,8 +347,16 @@ export class UIController {
       .join('');
 
     const faultsHtml = meta.faultTips.map((tip) => `<li>${tip}</li>`).join('');
+    const repairableIds = new Set(['ckp', 'cmp', 'maf', 'tps', 'o2', 'injectors', 'coils', 'sparkplugs', 'ecu']);
+    const repairBoxHtml = repairableIds.has(partId)
+      ? `<div class="pw-repair-box">
+          <div class="pw-repair-title">🔧 汽修工坊拆换总成（${garageCareer.hasUpgrade('impact_wrench') ? '⚡ 气动风炮已装备' : '棘轮扳手'}）</div>
+          <button class="action-btn primary pw-repair-btn" id="btn-ems-repair-part">🔧 拆换全新「${meta.name}」</button>
+        </div>`
+      : '';
 
     this.inspectorBody.innerHTML = `
+      ${repairBoxHtml}
       <div class="info-block">
         <p class="lead-text">${meta.summary}</p>
       </div>
@@ -326,6 +386,27 @@ export class UIController {
         <ul class="tip-list">${faultsHtml}</ul>
       </div>
     `;
+
+    this.inspectorBody.querySelector<HTMLButtonElement>('#btn-ems-repair-part')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.disabled = true;
+      repairJuice.runWrenchSwap(meta.name, garageCareer.hasUpgrade('impact_wrench'), () => {
+        const wasFaulty = this.ems.repairPart(partId);
+        if (this.activeWo && !this.woSolved) {
+          this.woRepairCount++;
+          if (!wasFaulty) {
+            garageCareer.penalizeWrongPart(meta.name);
+          } else {
+            repairJuice.floatText(`✓ 故障已精准排除！`, 'good');
+          }
+          const m = this.emsWoHudEl.querySelector('#ems-wo-meta');
+          if (m) m.textContent = `⏱ ${this.fmtTime(this.woElapsedSec)} · 换件 ${this.woRepairCount}/${this.activeWo.parRepairs}`;
+        } else {
+          repairJuice.floatText(`✓ 已换新「${meta.name}」`, 'info');
+        }
+        btn.textContent = wasFaulty ? '✓ 已换全新原厂件（故障排除！）' : '✓ 已更换全新备件';
+      });
+    });
   }
 
   private updateLiveTelemetryReadouts(): void {
@@ -550,6 +631,42 @@ export class UIController {
       this.engine.selectPart(null);
     });
 
+    // Module 01 Left Drawer Tabs (零件清单 / 5道排故)
+    document.querySelectorAll<HTMLButtonElement>('[data-ems-tab]').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        const target = tab.dataset.emsTab!;
+        document.querySelectorAll('[data-ems-tab]').forEach((b) => b.classList.toggle('active', b === tab));
+        document.querySelectorAll<HTMLElement>('[data-ems-pane]').forEach((p) => {
+          p.classList.toggle('active', p.dataset.emsPane === target);
+        });
+      });
+    });
+
+    // Interactive Hold/Tap Throttle Rev Pedal (🔥 踩油门 -> 6200 RPM + live roar!)
+    const revBtn = document.getElementById('btn-rev-throttle');
+    if (revBtn) {
+      let tapRevTimer = 0;
+      const startRev = () => {
+        window.clearTimeout(tapRevTimer);
+        this.ems.setRevving(true);
+        revBtn.classList.add('active');
+        autoSound.vibrate(14);
+      };
+      const stopRev = () => {
+        this.ems.setRevving(false);
+        revBtn.classList.remove('active');
+      };
+      revBtn.addEventListener('pointerdown', startRev);
+      revBtn.addEventListener('pointerup', stopRev);
+      revBtn.addEventListener('pointerleave', stopRev);
+      revBtn.addEventListener('pointercancel', stopRev);
+      // Short click also gives a crisp 1.1s rev blip!
+      revBtn.addEventListener('click', () => {
+        startRev();
+        tapRevTimer = window.setTimeout(stopRev, 1100);
+      });
+    }
+
     // Keyboard shortcuts (ESC exits isolate / clears selection)
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
@@ -582,5 +699,205 @@ export class UIController {
 
     this.onSystemChange?.(sysId);
     this.roadmapOverlay.classList.add('hidden');
+  }
+
+  private renderEmsWorkOrderList(): void {
+    const solved = garageCareer.getSolvedStars();
+    const earned = EMS_WORK_ORDERS.reduce((sum, w) => sum + (solved[w.id] ?? 0), 0);
+    const sumEl = document.getElementById('ems-wo-summary');
+    if (sumEl) {
+      sumEl.textContent = `5道发动机电控排故 · 星级 ★ ${earned}/${EMS_WORK_ORDERS.length * 3} · 提示默认隐藏`;
+    }
+    this.emsWoListEl.innerHTML = '';
+    for (const wo of EMS_WORK_ORDERS) {
+      const st = solved[wo.id] ?? 0;
+      const starTxt = st > 0 ? '★'.repeat(st) + '☆'.repeat(3 - st) : '';
+      const card = document.createElement('div');
+      card.className = `exp-card ${this.activeWo?.id === wo.id ? 'active' : ''}`;
+      card.innerHTML = `
+        <div class="exp-top">
+          <span class="exp-num">${wo.code}</span>
+          <span class="exp-title">${wo.title}</span>
+          <span class="exp-diff diff-ch-${wo.difficulty}">${wo.difficulty}</span>
+        </div>
+        <div class="exp-cat" style="line-height:1.45">${wo.carModel} · 赏金 ¥${wo.bounty} · ${wo.symptom}</div>
+        <div class="exp-btns">
+          <button class="seg-btn active" data-start-ems-wo="${wo.id}">${st > 0 ? '再次挑战' : '接单排故'}</button>
+          ${starTxt ? `<span class="ch-card-stars">${starTxt}</span>` : ''}
+        </div>
+      `;
+      card.querySelector(`[data-start-ems-wo="${wo.id}"]`)!.addEventListener('click', () => this.startEmsWorkOrder(wo));
+      this.emsWoListEl.appendChild(card);
+    }
+  }
+
+  private startEmsWorkOrder(wo: EmsWorkOrder): void {
+    this.activeWo = wo;
+    this.woSolved = false;
+    this.woHintsRevealed = 0;
+    this.woHintsOpen = false;
+    this.woHudCollapsed = false;
+    this.woStartMs = performance.now();
+    this.woElapsedSec = 0;
+    this.woRepairCount = 0;
+    this.woVerifyResult = null;
+
+    this.ems.setRunning(true);
+    this.ems.setRpmPreset('idle');
+    this.ems.setFaults(wo.initialFaults);
+    this.engine.selectPart(null);
+
+    if (window.matchMedia('(max-width: 860px)').matches) {
+      document.getElementById('panel-left')?.classList.add('collapsed');
+      this.btnCollapseLeft.textContent = '▶';
+    }
+    this.renderEmsWorkOrderList();
+    this.renderEmsWorkOrderHud();
+  }
+
+  private renderEmsWorkOrderHud(): void {
+    const wo = this.activeWo;
+    if (!wo) {
+      this.emsWoHudEl.classList.add('hidden');
+      return;
+    }
+    this.emsWoHudEl.classList.remove('hidden');
+    this.emsWoHudEl.classList.toggle('solved', this.woSolved);
+
+    const hintBtnTxt = this.woHintsOpen
+      ? `隐藏提示 (${this.woHintsRevealed}/3)`
+      : this.woHintsRevealed === 0
+        ? '💡 提示 (0/3)'
+        : `💡 显示提示 (${this.woHintsRevealed}/3)`;
+    const tierNames = ['1级 · 排查方向', '2级 · 诊断线索', '3级 · 精确换件'];
+    const hintsHtml =
+      this.woHintsOpen && this.woHintsRevealed > 0
+        ? `<div class="ch-hint-drawer">
+            ${wo.hints.slice(0, this.woHintsRevealed).map((h, i) => `<div class="ch-hint-item"><span class="ch-hint-lvl">${tierNames[i]}</span><span>${h}</span></div>`).join('')}
+            ${this.woHintsRevealed < 3 && !this.woSolved ? `<button class="ch-next-hint-btn" id="ems-wo-unlock">解锁 ${tierNames[this.woHintsRevealed]}</button>` : ''}
+          </div>`
+        : '';
+
+    const verifyHtml = this.woVerifyResult
+      ? `<div class="ch-verify-list">
+          ${this.woVerifyResult.cases.map((c) => `<div class="ch-verify-row ${c.ok ? 'ok' : 'fail'}"><span>${c.ok ? '✓' : '✗'} ${c.label}</span><small>${c.detail}</small></div>`).join('')}
+        </div>`
+      : '';
+
+    const nextIdx = EMS_WORK_ORDERS.findIndex((x) => x.id === wo.id) + 1;
+    const nextWo = nextIdx < EMS_WORK_ORDERS.length ? EMS_WORK_ORDERS[nextIdx] : null;
+    const rating = this.computeWoStars(wo);
+    const scorecardHtml = this.woSolved
+      ? `<div class="ch-scorecard">
+          <div class="ch-stars-row">
+            <span class="ch-stars">${'★'.repeat(rating.stars)}${'☆'.repeat(3 - rating.stars)}</span>
+            <span class="ch-rank">${rating.rank}</span>
+            <span class="ch-score-meta">耗时 ${this.fmtTime(this.woElapsedSec)} · 换件 ${this.woRepairCount}/${wo.parRepairs} · 提示 ${this.woHintsRevealed}/3</span>
+          </div>
+          <div class="ch-score-actions">
+            ${nextWo ? `<button class="play-btn active" id="ems-wo-next">下一工单 (${nextWo.code}) →</button>` : ''}
+            <button class="seg-btn" id="ems-wo-retry">重做刷满星</button>
+          </div>
+        </div>`
+      : '';
+
+    this.emsWoHudEl.innerHTML = `
+      <div class="ch-hud-top">
+        <span class="ch-tag">${this.woSolved ? '🎉 验收通过' : `${wo.code} · ¥${wo.bounty}`}</span>
+        <strong>${wo.title}</strong>
+        <span class="ch-meta" id="ems-wo-meta">⏱ ${this.fmtTime(this.woElapsedSec)} · 换件 ${this.woRepairCount}/${wo.parRepairs}</span>
+        <button class="ch-close" id="ems-wo-fold">${this.woHudCollapsed ? '展开' : '收起'}</button>
+        <button class="ch-close" id="ems-wo-reset">重置</button>
+        <button class="ch-close" id="ems-wo-exit">退出</button>
+      </div>
+      ${
+        this.woHudCollapsed && !this.woSolved
+          ? `<div class="ch-status-bar">
+              <span class="ch-progress">观察跳火/示波器/OBD，点对应 3D 零件换件后验收</span>
+              <div class="ch-hud-actions">
+                <button class="seg-btn ch-hint-toggle ${this.woHintsOpen ? 'active' : ''}" id="ems-wo-hint">${hintBtnTxt}</button>
+                <button class="play-btn active ch-verify-btn" id="ems-wo-verify">▶ 验收</button>
+              </div>
+            </div>${hintsHtml}`
+          : `<div class="ch-symptom"><b>${wo.carModel}（${wo.customer}）：</b>${wo.symptom}</div>
+            <div class="ch-brief">${wo.brief}</div>
+            <div class="ch-status-bar">
+              <span class="ch-progress">${this.woVerifyResult?.summary ?? '请诊断后点击对应 3D 发动机零件执行拆换，随后提交验收'}</span>
+              <div class="ch-hud-actions">
+                ${!this.woSolved ? `<button class="seg-btn ch-hint-toggle ${this.woHintsOpen ? 'active' : ''}" id="ems-wo-hint">${hintBtnTxt}</button>` : ''}
+                ${!this.woSolved ? `<button class="play-btn active ch-verify-btn" id="ems-wo-verify">▶ 提交发动验收</button>` : ''}
+              </div>
+            </div>
+            ${hintsHtml}
+            ${verifyHtml}
+            ${scorecardHtml}`
+      }
+    `;
+
+    this.emsWoHudEl.querySelector('#ems-wo-exit')!.addEventListener('click', () => {
+      this.activeWo = null;
+      this.woSolved = false;
+      this.emsWoHudEl.classList.add('hidden');
+      this.ems.clearFaults();
+      this.engine.selectPart(null);
+      this.renderEmsWorkOrderList();
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-reset')!.addEventListener('click', () => this.startEmsWorkOrder(wo));
+    this.emsWoHudEl.querySelector('#ems-wo-fold')!.addEventListener('click', () => {
+      this.woHudCollapsed = !this.woHudCollapsed;
+      this.renderEmsWorkOrderHud();
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-hint')?.addEventListener('click', () => {
+      if (this.woHintsRevealed === 0) {
+        this.woHintsRevealed = 1;
+        this.woHintsOpen = true;
+      } else {
+        this.woHintsOpen = !this.woHintsOpen;
+      }
+      this.renderEmsWorkOrderHud();
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-unlock')?.addEventListener('click', () => {
+      this.woHintsRevealed = Math.min(3, this.woHintsRevealed + 1);
+      this.woHintsOpen = true;
+      this.renderEmsWorkOrderHud();
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-verify')?.addEventListener('click', () => {
+      const res = wo.checkPassed(this.ems.getVerifySnapshot());
+      this.woVerifyResult = res;
+      if (res.passed) {
+        this.woSolved = true;
+        this.woElapsedSec = (performance.now() - this.woStartMs) / 1000;
+        const { stars } = this.computeWoStars(wo);
+        garageCareer.recordWorkOrderWin({
+          id: wo.id,
+          bay: 'ems',
+          stars,
+          hintsUsed: this.woHintsRevealed,
+          baseBounty: wo.bounty,
+        });
+        this.renderEmsWorkOrderList();
+      } else {
+        autoSound.playWrongBuzz();
+        repairJuice.microShake();
+      }
+      this.renderEmsWorkOrderHud();
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-next')?.addEventListener('click', () => {
+      if (nextWo) this.startEmsWorkOrder(nextWo);
+    });
+    this.emsWoHudEl.querySelector('#ems-wo-retry')?.addEventListener('click', () => this.startEmsWorkOrder(wo));
+  }
+
+  private computeWoStars(wo: EmsWorkOrder): { stars: number; rank: string } {
+    if (this.woHintsRevealed >= 3) return { stars: 1, rank: '合格技师' };
+    if (this.woHintsRevealed >= 1 || this.woRepairCount > wo.parRepairs + 1) {
+      return { stars: 2, rank: '熟练技师' };
+    }
+    return { stars: 3, rank: '金牌技师' };
+  }
+
+  private fmtTime(sec: number): string {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 }
