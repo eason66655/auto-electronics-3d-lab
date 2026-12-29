@@ -4054,3 +4054,213 @@ input[type='range']:disabled {
 }
 .scope-hist-bar.hidden { display: none; }
 .hist-lbl { font-size: 10px; color: #94a3b8; }
+
+/* ================= STAGE 6: TEACHING MODES, EXAM & LOCAL LEARNING PROFILE ================= */
+.cl-mode-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 6px 8px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(6, 12, 22, 0.72);
+}
+.mode-pill {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  background: rgba(15, 23, 42, 0.65);
+  color: #94a3b8;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.mode-pill:hover { color: #f8fafc; border-color: rgba(56, 189, 248, 0.45); }
+.mode-pill.active {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.34), rgba(56, 189, 248, 0.16));
+  border-color: rgba(56, 189, 248, 0.7);
+  color: #e0f2fe;
+}
+.exp-done-pill {
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 999px;
+}
+.exp-done-pill.ok { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+.exp-done-pill.low { background: rgba(245, 158, 11, 0.22); color: #fde68a; }
+
+.free-lab-box, .exam-wrap { display: flex; flex-direction: column; gap: 9px; }
+.free-save-row { display: flex; gap: 6px; }
+.free-save-row input {
+  flex: 1;
+  background: rgba(7, 12, 20, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 7px;
+  padding: 6px 8px;
+  color: #f8fafc;
+  font-size: 11.5px;
+}
+.free-quick-row { display: flex; flex-wrap: wrap; gap: 5px; }
+.free-slots-head { font-size: 11px; font-weight: 700; color: #94a3b8; margin-top: 2px; }
+.free-slots-list { display: flex; flex-direction: column; gap: 6px; }
+.free-slot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+}
+.free-slot-row strong { display: block; font-size: 11.5px; color: #f8fafc; }
+.free-slot-row small { font-size: 10px; color: #94a3b8; }
+
+.exam-lock-box {
+  padding: 14px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.exam-head-card {
+  padding: 10px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.exam-head-card h4 { margin: 0; font-size: 12.8px; color: #fef3c7; }
+.exam-tip-line { font-size: 11px; color: #93c5fd; margin: 0; }
+.exam-score-sub { display: flex; justify-content: space-between; font-size: 11.5px; font-family: var(--font-mono); color: #e2e8f0; }
+.exam-weak-note {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(244, 63, 94, 0.14);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  color: #fda4af;
+  font-size: 11px;
+}
+.exam-q-list { display: flex; flex-direction: column; gap: 8px; }
+.exam-q-card {
+  padding: 9px;
+  border-radius: 8px;
+  background: rgba(9, 15, 26, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+}
+.exam-q-card.q-ok { border-color: rgba(52, 211, 153, 0.55); }
+.exam-q-card.q-bad { border-color: rgba(244, 63, 94, 0.55); }
+.exam-q-title { font-size: 11.5px; color: #f1f5f9; line-height: 1.45; margin-bottom: 6px; }
+.exam-opts { display: flex; flex-direction: column; gap: 4px; }
+.exam-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.45);
+  cursor: pointer;
+}
+.exam-opt:hover { background: rgba(56, 189, 248, 0.14); color: #f8fafc; }
+.exam-exp-note {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.25);
+  font-size: 10.8px;
+  color: #a7f3d0;
+  line-height: 1.45;
+}
+.exam-footer-btns { display: flex; flex-direction: column; gap: 6px; }
+
+/* Learning Profile Modal */
+.lp-modal-dialog { max-width: 820px; width: 94vw; max-height: 86vh; display: flex; flex-direction: column; }
+.lp-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.lp-body { padding: 14px 16px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+.lp-kpi-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.lp-kpi {
+  padding: 10px;
+  border-radius: 9px;
+  background: rgba(15, 23, 42, 0.76);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.lp-kpi.warn { border-color: rgba(251, 191, 36, 0.45); }
+.lp-kpi span { font-size: 10.5px; color: #94a3b8; }
+.lp-kpi strong { font-size: 20px; font-family: var(--font-mono); color: #38bdf8; }
+.lp-kpi small { font-size: 10px; color: #64748b; }
+.lp-progress-track { height: 8px; border-radius: 999px; background: rgba(30, 41, 59, 0.9); overflow: hidden; }
+.lp-progress-fill { height: 100%; background: linear-gradient(90deg, #0ea5e9, #34d399); transition: width 0.3s ease; }
+.lp-section h4 { margin: 0 0 8px; font-size: 12.5px; color: #e2e8f0; }
+.lp-weak-row { display: grid; grid-template-columns: 160px 1fr 72px; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 11.5px; }
+.lp-weak-bar { height: 7px; border-radius: 999px; background: rgba(30, 41, 59, 0.9); overflow: hidden; }
+.lp-weak-bar div { height: 100%; background: linear-gradient(90deg, #f59e0b, #f43f5e); }
+.lp-weak-cnt { text-align: right; color: #fda4af; font-family: var(--font-mono); font-size: 11px; }
+.lp-actions-bar { display: flex; flex-wrap: wrap; gap: 8px; }
+.lp-exp-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.lp-exp-card {
+  padding: 9px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+.lp-exp-card.st-great { border-color: rgba(52, 211, 153, 0.45); }
+.lp-exp-card.st-pass { border-color: rgba(56, 189, 248, 0.4); }
+.lp-exp-card.st-fail { border-color: rgba(245, 158, 11, 0.45); }
+.lp-exp-head { display: flex; align-items: center; gap: 6px; font-size: 11.8px; color: #f8fafc; margin-bottom: 6px; }
+.lp-exp-head strong { flex: 1; }
+.lp-exp-foot { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: #94a3b8; }
+.lp-score-pill {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+.lp-wrong-list { display: flex; flex-direction: column; gap: 8px; }
+.lp-wrong-card {
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+}
+.lp-wrong-card.resolved { opacity: 0.68; border-color: rgba(52, 211, 153, 0.35); }
+.lp-wrong-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 5px; }
+.lp-time { font-size: 10.5px; color: #94a3b8; font-family: var(--font-mono); }
+.lp-wrong-q { margin: 4px 0; font-size: 12px; color: #f8fafc; }
+.lp-wrong-ans { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; margin: 4px 0; }
+.lp-wrong-ans .bad { color: #fda4af; }
+.lp-wrong-ans .ok { color: #6ee7b7; font-weight: 700; }
+.lp-wrong-exp { font-size: 11px; color: #cbd5e1; margin: 4px 0 6px; line-height: 1.45; }
+.lp-hist-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  margin-bottom: 5px;
+}
+.lp-hist-row.ok { border-left: 3px solid #34d399; }
+.lp-hist-row.bad { border-left: 3px solid #fb7185; }
+.lp-hist-row strong { display: block; font-size: 11.8px; color: #f8fafc; }
+.lp-hist-row small { font-size: 10.4px; color: #94a3b8; }
+.lp-empty { padding: 12px; border-radius: 8px; background: rgba(15, 23, 42, 0.5); color: #94a3b8; font-size: 11.5px; text-align: center; }
+
+@media (max-width: 720px) {
+  .lp-kpi-grid { grid-template-columns: repeat(2, 1fr); }
+  .lp-exp-grid { grid-template-columns: 1fr; }
+}

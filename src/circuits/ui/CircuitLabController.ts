@@ -11,6 +11,14 @@ import {
   type AnalysisViewMode,
 } from '../analysis/CircuitAnalysisEngine';
 import { garageCareer } from '../../game/GarageCareer';
+import { learningProfile } from '../../game/LearningProfile';
+import {
+  generateRandomExamPaper,
+  gradeExamPaper,
+  type ExamGradeResult,
+  type ExamPaper,
+} from './ExamModeEngine';
+import { LearningProfileModal } from './LearningProfileModal';
 import {
   CHALLENGES_CATALOG,
   type LabChallenge,
@@ -77,7 +85,8 @@ const REPLACEABLE_TYPES = new Set<ComponentType>([
   'electrolytic_cap',
 ]);
 
-type FloatingToolId = 'dmm' | 'scope' | 'psu' | 'gen' | 'diag' | 'manual' | 'analysis';
+type FloatingToolId = 'dmm' | 'scope' | 'psu' | 'gen' | 'diag' | 'manual' | 'analysis' | 'free' | 'exam';
+type TeachingMode = 'study' | 'free' | 'exam';
 type ChallengeFilter = 'all' | '排故工单' | '动手搭线' | '综合挑战';
 
 /**
@@ -94,6 +103,14 @@ export class CircuitLabController {
   private readonly scope: CircuitBenchOscilloscope;
   private readonly audio = new LabAudioEngine();
   private readonly knowledgeModal: ComponentKnowledgeModal;
+  private readonly profileModal: LearningProfileModal;
+
+  private teachingMode: TeachingMode = 'study';
+  private activeExamPaper: ExamPaper | null = null;
+  private examAnswers: Record<string, number> = {};
+  private examResult: ExamGradeResult | null = null;
+  private examBodyEl!: HTMLElement;
+  private freeBodyEl!: HTMLElement;
 
   private running = true;
   private voltageHeatmap = false;
@@ -212,6 +229,8 @@ export class CircuitLabController {
     this.diagBadgeEl = rootEl.querySelector('#cl-diag-count')!;
     this.manualBodyEl = rootEl.querySelector('#cl-manual-body')!;
     this.analysisBodyEl = rootEl.querySelector('#cl-analysis-body')!;
+    this.freeBodyEl = rootEl.querySelector('#cl-free-body')!;
+    this.examBodyEl = rootEl.querySelector('#cl-exam-body')!;
     this.hoverHintEl = rootEl.querySelector('#cl-hover-hint')!;
     this.challengeHudEl = rootEl.querySelector('#cl-challenge-hud')!;
 
@@ -234,6 +253,17 @@ export class CircuitLabController {
         this.engine.addComponent(type);
         this.audio.playWireSnap();
       },
+    });
+    this.profileModal = new LearningProfileModal({
+      onJumpToExperiment: (expId) => {
+        const exp = ALL_EXPERIMENTS.find((e) => e.id === expId);
+        if (exp) {
+          this.setTeachingMode('study');
+          this.loadExperiment(exp, true);
+          this.setOpenTool('manual');
+        }
+      },
+      onStartExam: () => this.setTeachingMode('exam'),
     });
 
     this.engine = new CircuitLabEngine(viewport, labelLayer, {
@@ -283,6 +313,7 @@ export class CircuitLabController {
       this.audio.setContinuityBeep(false);
       this.audio.setPiezoBuzzer(0, 2200);
       this.knowledgeModal.close();
+      this.profileModal.close();
     }
   }
 
@@ -318,8 +349,13 @@ export class CircuitLabController {
         <div class="challenge-hud hidden" id="cl-challenge-hud"></div>
       </div>
 
-      <!-- LEFT SLIM FLOATING DRAWER: Visual SVG Parts / 14 Experiments / 5 Challenges -->
+      <!-- LEFT SLIM FLOATING DRAWER: 3 Teaching Modes + Visual SVG Parts / 28 Experiments / 12 Challenges -->
       <aside class="panel cl-drawer-left" id="cl-panel-left">
+        <div class="cl-mode-strip" id="cl-teaching-modes" title="切换教学实训模式：学习 / 自由实验 / 随机考核">
+          <button class="mode-pill active" data-tmode="study">📚 学习</button>
+          <button class="mode-pill" data-tmode="free">🧪 自由</button>
+          <button class="mode-pill" data-tmode="exam">📝 考试</button>
+        </div>
         <div class="cl-tab-bar" id="cl-left-tabs">
           <button class="cl-tab active" data-left-tab="library">元件库</button>
           <button class="cl-tab" data-left-tab="experiments">28实训</button>
@@ -377,6 +413,7 @@ export class CircuitLabController {
         <button class="inst-pill" data-open-tool="analysis" title="6种可视化电路分析模式、交流小信号、节点KCL与运放虚短动态解释">🔬 分析</button>
         <button class="inst-pill" data-open-tool="manual">实验手册</button>
         <button class="inst-pill" id="cl-btn-knowledge" title="查看 36 种电子元件实拍图、3D模型与原理知识卡片">📖 百科</button>
+        <button class="inst-pill" id="cl-btn-profile" title="打开本地学习档案：进度、成绩、错题本与薄弱知识点">📊 档案</button>
         <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
         </button>
@@ -572,6 +609,24 @@ export class CircuitLabController {
           </div>
           <div id="cl-analysis-body"></div>
         </section>
+
+        <!-- 8. Free Lab Sandbox Manager (Stage 6) -->
+        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="free">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led cyan"></i>自由实验工作台与方案库</span>
+            <button class="tool-close-btn" data-close-tool="free">✕</button>
+          </div>
+          <div id="cl-free-body"></div>
+        </section>
+
+        <!-- 9. Timed Randomized Exam Sheet (Stage 6) -->
+        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="exam">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led amber"></i>随机实训考核试卷（交卷前锁定答案）</span>
+            <button class="tool-close-btn" data-close-tool="exam">✕</button>
+          </div>
+          <div id="cl-exam-body"></div>
+        </section>
       </div>
 
       <!-- SUBTLE CONTROLS CHEAT-SHEET PILL -->
@@ -703,13 +758,17 @@ export class CircuitLabController {
       if (f === '整流') return exp.category === '电源与整流滤波' || exp.category === '数字电子技术';
       return exp.category === f;
     });
+    const profData = learningProfile.getData();
     for (const exp of list) {
       const item = document.createElement('div');
+      const rec = profData.completedExperiments[exp.id];
+      const scoreBadge = rec ? `<span class="exp-done-pill ${rec.passed ? 'ok' : 'low'}">${rec.bestScore}分</span>` : '';
       item.className = `exp-card ${!this.activeChallenge && exp.id === this.activeExperiment.id ? 'active' : ''}`;
       item.innerHTML = `
         <div class="exp-top">
           <span class="exp-num">${String(exp.index).padStart(2, '0')}</span>
           <span class="exp-title">${exp.title}</span>
+          ${scoreBadge}
           <span class="exp-diff diff-${exp.difficulty}">${exp.difficulty}</span>
         </div>
         <div class="exp-btns">
@@ -930,6 +989,7 @@ export class CircuitLabController {
         stars,
         hintsUsed: this.challengeHintsRevealed,
       });
+      learningProfile.recordChallengeClear(ch.id, ch.title, stars, summaryText);
     }
     this.renderChallengeList();
     this.renderChallengeHudShell(summaryText);
@@ -1285,6 +1345,290 @@ export class CircuitLabController {
     `;
     if (report.score >= 60) this.audio.playSuccessChime();
     else this.audio.playSwitchClick(false);
+
+    // Stage 6: Persist experiment score, progress & weak topics to local learning profile
+    learningProfile.recordExperimentGrade(
+      this.activeExperiment.id,
+      this.activeExperiment.title,
+      this.activeExperiment.category,
+      report.score,
+      report.summary
+    );
+    this.renderExperimentList();
+  }
+
+  private setTeachingMode(mode: TeachingMode): void {
+    this.teachingMode = mode;
+    this.rootEl.dataset.teachingMode = this.teachingMode;
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.tmode === mode);
+    });
+    if (mode === 'study') {
+      this.activeExamPaper = null;
+      this.examResult = null;
+      this.renderExperimentManual(this.activeExperiment);
+      // Focus left drawer on 28 Experiments
+      this.rootEl.querySelector<HTMLButtonElement>('[data-left-tab="experiments"]')?.click();
+      this.setOpenTool('manual');
+    } else if (mode === 'free') {
+      this.activeExamPaper = null;
+      this.examResult = null;
+      this.activeChallenge = null;
+      this.challengeHudEl.classList.add('hidden');
+      this.rootEl.querySelector<HTMLButtonElement>('[data-left-tab="library"]')?.click();
+      this.renderFreeLabPanel();
+      this.setOpenTool('free');
+    } else {
+      this.startNewRandomExam();
+    }
+  }
+
+  private renderFreeLabPanel(): void {
+    const slots = learningProfile.getData().savedSlots;
+    const curDoc = this.engine.getDocument();
+    this.freeBodyEl.innerHTML = `
+      <div class="free-lab-box">
+        <p class="body-text">自由实验模式支持从左侧元件库任意拖放全部 36 种元器件、自由改参、连线测量，并将方案持久化保存在本地槽位中。</p>
+        <div class="free-save-row">
+          <input type="text" id="cl-free-slot-name" value="${curDoc.name || '我的汽车电子方案'}" placeholder="输入电路方案名称..." />
+          <button class="action-btn primary" id="cl-free-save-slot">💾 存入本地</button>
+        </div>
+        <div class="free-quick-row">
+          <button class="seg-btn" id="cl-free-blank">📄 新建空白台面</button>
+          <button class="seg-btn" id="cl-free-export">⬇️ 导出JSON</button>
+          <button class="seg-btn" id="cl-free-import">⬆️ 导入JSON</button>
+        </div>
+        <div class="free-slots-head">已保存的本地实验方案（${slots.length} / 16）</div>
+        <div class="free-slots-list">
+          ${
+            slots.length === 0
+              ? `<div class="lp-empty">暂无保存方案。搭建好电路后点击上方【存入本地】即可随时重新加载。</div>`
+              : slots
+                  .map(
+                    (s) => `
+                  <div class="free-slot-row">
+                    <div>
+                      <strong>${s.name}</strong>
+                      <small>${s.componentCount} 器件 · ${s.wireCount} 导线</small>
+                    </div>
+                    <div class="dock-row">
+                      <button class="seg-btn active" data-free-load="${s.id}">加载</button>
+                      <button class="seg-btn danger" data-free-del="${s.id}">删</button>
+                    </div>
+                  </div>`
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
+    `;
+
+    this.freeBodyEl.querySelector('#cl-free-save-slot')?.addEventListener('click', () => {
+      const inp = this.freeBodyEl.querySelector<HTMLInputElement>('#cl-free-slot-name');
+      const name = inp?.value.trim() || `自定义方案 ${new Date().toLocaleTimeString()}`;
+      learningProfile.saveFreeCircuitSlot(name, this.engine.getDocument());
+      this.audio.playSuccessChime();
+      this.renderFreeLabPanel();
+    });
+    this.freeBodyEl.querySelector('#cl-free-blank')?.addEventListener('click', () => {
+      this.solver.reset();
+      this.scope.clear();
+      this.engine.clearWorkbench();
+      this.renderFreeLabPanel();
+    });
+    this.freeBodyEl.querySelector('#cl-free-export')?.addEventListener('click', () => {
+      this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-save')?.click();
+    });
+    this.freeBodyEl.querySelector('#cl-free-import')?.addEventListener('click', () => {
+      this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-load')?.click();
+    });
+    this.freeBodyEl.querySelectorAll<HTMLButtonElement>('[data-free-load]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const slot = learningProfile.getData().savedSlots.find((s) => s.id === b.dataset.freeLoad);
+        if (!slot) return;
+        this.solver.reset();
+        this.scope.clear();
+        this.engine.loadDocument(slot.document);
+        this.syncBreadboardButtons(Boolean(slot.document.breadboardEnabled));
+        this.audio.playSwitchClick(true);
+      });
+    });
+    this.freeBodyEl.querySelectorAll<HTMLButtonElement>('[data-free-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        learningProfile.deleteFreeCircuitSlot(b.dataset.freeDel!);
+        this.renderFreeLabPanel();
+      });
+    });
+  }
+
+  private startNewRandomExam(): void {
+    const paper = generateRandomExamPaper();
+    this.activeExamPaper = paper;
+    this.examAnswers = {};
+    this.examResult = null;
+    this.activeChallenge = null;
+    this.challengeHudEl.classList.add('hidden');
+    this.solver.reset();
+    this.scope.clear();
+    this.dmmHistory.length = 0;
+
+    if (paper.expSpec?.recommendedInstruments?.psu) {
+      Object.assign(this.psu, paper.expSpec.recommendedInstruments.psu);
+      this.syncPsuInputs();
+    }
+    if (paper.expSpec?.recommendedInstruments?.sigGen) {
+      Object.assign(this.sigGen, paper.expSpec.recommendedInstruments.sigGen);
+      this.syncSigGenInputs();
+    }
+
+    this.engine.loadDocument(paper.initialDoc, paper.practicalKind === 'fault');
+    this.syncBreadboardButtons(Boolean(paper.initialDoc.breadboardEnabled));
+    if (paper.expSpec?.prechargeDC) {
+      this.solver.prechargeCapacitorsToDC(this.engine.getDocument(), this.psu, this.sigGen);
+    }
+    this.dmm.redProbe = null;
+    this.dmm.blackProbe = null;
+    this.scopeCfg.ch1Probe = null;
+    this.scopeCfg.ch2Probe = null;
+    this.syncProbesTo3D();
+
+    // Lock manual answers while exam is active
+    this.manualBodyEl.innerHTML = `<div class="exam-lock-box">🔒 <b>考试进行中</b><p>为保证真实考核效果，实验步骤与思考题参考解析已在考试期间锁定。请独立使用万用表/示波器实测并完成操作，交卷后自动解锁解析！</p></div>`;
+    this.renderExamPanel();
+    this.setOpenTool('exam');
+  }
+
+  private renderExamPanel(): void {
+    const paper = this.activeExamPaper;
+    if (!paper) {
+      this.examBodyEl.innerHTML = `<div class="lp-empty">点击下方按钮随机生成一套【实操电路/故障排故 + 理论单选】综合考卷。<div style="margin-top:8px"><button class="action-btn primary" id="cl-exam-new">🎲 抽取随机考卷</button></div></div>`;
+      this.examBodyEl.querySelector('#cl-exam-new')?.addEventListener('click', () => this.startNewRandomExam());
+      return;
+    }
+
+    const res = this.examResult;
+    const kindLabel = paper.practicalKind === 'fault' ? '随机故障排故 (70分)' : paper.practicalKind === 'wiring' ? '去线实操搭接 (70分)' : '异常参数校准 (70分)';
+
+    const qHtml = paper.questions
+      .map((q, idx) => {
+        const picked = this.examAnswers[q.id];
+        const qRes = res?.questionResults[idx];
+        return `
+          <div class="exam-q-card ${qRes ? (qRes.isCorrect ? 'q-ok' : 'q-bad') : ''}">
+            <div class="exam-q-title"><b>Q${idx + 1} (10分 · ${q.topic})</b> ${q.question}</div>
+            <div class="exam-opts">
+              ${q.options
+                .map((opt, oi) => {
+                  const letter = ['A', 'B', 'C', 'D'][oi];
+                  const isSel = picked === oi;
+                  const mark = res ? (oi === q.correctIndex ? ' ✅' : isSel && !qRes?.isCorrect ? ' ❌' : '') : '';
+                  return `
+                    <label class="exam-opt ${isSel ? 'selected' : ''}">
+                      <input type="radio" name="exam_${q.id}" value="${oi}" ${isSel ? 'checked' : ''} ${res ? 'disabled' : ''} />
+                      <span>${letter}. ${opt}${mark}</span>
+                    </label>`;
+                })
+                .join('')}
+            </div>
+            ${res ? `<div class="exam-exp-note"><b>解析：</b>${q.explanation}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    const resultBanner = res
+      ? `
+        <div class="grade-top ${res.totalScore >= 90 ? 'pass' : res.passed ? 'mid' : 'fail'}">
+          <strong>考卷总分：${res.totalScore} / 100（${res.gradeLabel}）</strong>
+        </div>
+        <div class="exam-score-sub">
+          <span>3D实操/排故：<b>${res.practicalScore}/70</b></span>
+          <span>理论测验：<b>${res.theoryScore}/30</b></span>
+        </div>
+        <p class="grade-sum">${res.practicalDetail}</p>
+        ${res.weakTopics.length > 0 ? `<div class="exam-weak-note">⚠️ 已收录薄弱知识点至学习档案：${res.weakTopics.join('、')}</div>` : `<div class="diag-ok">🎉 零失误全项通过，已记入学习档案！</div>`}
+      `
+      : '';
+
+    this.examBodyEl.innerHTML = `
+      <div class="exam-wrap">
+        <div class="exam-head-card">
+          <span class="cat-badge">${kindLabel}</span>
+          <h4>${paper.title}</h4>
+          <p class="body-text">${paper.objective}</p>
+          <p class="exam-tip-line">💡 ${paper.measurementTip}</p>
+          <div class="free-quick-row">
+            <button class="seg-btn" id="cl-exam-dmm">📟 用万用表</button>
+            <button class="seg-btn" id="cl-exam-scope">📈 看示波器</button>
+            <button class="seg-btn" id="cl-exam-new">🎲 换一套随机卷</button>
+          </div>
+        </div>
+        ${resultBanner}
+        <div class="exam-q-list">${qHtml}</div>
+        <div class="exam-footer-btns">
+          ${
+            !res
+              ? `<button class="action-btn primary" id="cl-exam-submit" style="width:100%">✅ 提交考卷并按实时仿真评分</button>`
+              : `<button class="action-btn primary" id="cl-exam-next" style="width:100%">🎲 抽取下一套随机试卷</button>
+                 <button class="action-btn" id="cl-exam-open-prof" style="width:100%">📊 查看学习档案与错题本</button>`
+          }
+        </div>
+      </div>
+    `;
+
+    this.examBodyEl.querySelectorAll<HTMLInputElement>('input[type="radio"]').forEach((inp) => {
+      inp.addEventListener('change', () => {
+        const qid = inp.name.replace(/^exam_/, '');
+        this.examAnswers[qid] = Number(inp.value);
+      });
+    });
+    this.examBodyEl.querySelector('#cl-exam-dmm')?.addEventListener('click', () => this.setOpenTool('dmm'));
+    this.examBodyEl.querySelector('#cl-exam-scope')?.addEventListener('click', () => this.setOpenTool('scope'));
+    this.examBodyEl.querySelector('#cl-exam-new')?.addEventListener('click', () => this.startNewRandomExam());
+    this.examBodyEl.querySelector('#cl-exam-next')?.addEventListener('click', () => this.startNewRandomExam());
+    this.examBodyEl.querySelector('#cl-exam-open-prof')?.addEventListener('click', () => this.profileModal.open('wrong'));
+    this.examBodyEl.querySelector('#cl-exam-submit')?.addEventListener('click', () => this.submitActiveExam());
+  }
+
+  private submitActiveExam(): void {
+    const paper = this.activeExamPaper;
+    if (!paper) return;
+    const elapsedSec = Math.max(1, Math.round((Date.now() - paper.startedAt) / 1000));
+    const res = gradeExamPaper(paper, this.engine.getDocument(), this.lastSnap, this.psu, this.sigGen, this.examAnswers);
+    this.examResult = res;
+
+    const wrongItems = res.questionResults
+      .filter((r) => !r.isCorrect)
+      .map((r) => ({
+        sourceId: r.question.expId,
+        sourceTitle: paper.title,
+        topic: r.question.topic,
+        question: r.question.question,
+        userChoice: r.selectedIndex !== null ? r.question.options[r.selectedIndex] : '未作答',
+        correctAnswer: r.question.options[r.question.correctIndex],
+        explanation: r.question.explanation,
+      }));
+
+    learningProfile.recordExamAttempt(
+      {
+        paperTitle: paper.title,
+        practicalKind: paper.practicalKind,
+        practicalScore: res.practicalScore,
+        theoryScore: res.theoryScore,
+        totalScore: res.totalScore,
+        passed: res.passed,
+        durationSec: elapsedSec,
+        weakTopics: res.weakTopics,
+      },
+      wrongItems
+    );
+
+    if (res.passed) this.audio.playSuccessChime();
+    else this.audio.playSparkPop();
+
+    // Unlock manual again after submission
+    this.renderExperimentManual(this.activeExperiment);
+    this.renderExamPanel();
   }
 
   /**
@@ -2105,6 +2449,16 @@ export class CircuitLabController {
     });
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-close-tool]').forEach((btn) => {
       btn.addEventListener('click', () => this.setOpenTool(null));
+    });
+
+    // Stage 6: Teaching Mode Switcher (Study / Free / Exam) + Local Learning Profile Modal
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-tmode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setTeachingMode(btn.dataset.tmode as TeachingMode);
+      });
+    });
+    this.rootEl.querySelector('#cl-btn-profile')?.addEventListener('click', () => {
+      this.profileModal.open('overview');
     });
 
     // Component Knowledge Encyclopedia Modal trigger

@@ -9,6 +9,8 @@ import { EXPERIMENT_ANSWERS, gradeExperimentWork } from '../catalog/experimentGr
 import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog.ts';
 import { CircuitSolver } from './CircuitSolver.ts';
 import { computeScopeAutoStats } from '../ui/CircuitOscilloscope.ts';
+import { generateRandomExamPaper, gradeExamPaper } from '../ui/ExamModeEngine.ts';
+import { LearningProfileStore } from '../../game/LearningProfile.ts';
 import type { BenchPSUState, CircuitDocument, ScopeSample, SignalGenState } from '../types.ts';
 
 function cloneDoc(doc: CircuitDocument): CircuitDocument {
@@ -562,6 +564,68 @@ function runAllTests(): void {
     }
     assert(Math.abs(triMax - 5.0) < 0.25 && Math.abs(triMin - -3.0) < 0.25, `SignalGen triangle bounds failed: [${triMin.toFixed(2)}, ${triMax.toFixed(2)}]`);
     results.push(`PASS Stage 5 Instruments: DSO(f=${stats.ch1Freq!.toFixed(2)}Hz, Vpp=${stats.ch1Vpp!.toFixed(2)}V, RMS=${stats.ch1Rms!.toFixed(2)}V, Δφ=${stats.phaseDiffDeg!.toFixed(1)}°) & SigGen(PWM=${measuredDuty.toFixed(0)}%, Tri=[${triMin.toFixed(1)},${triMax.toFixed(1)}]V)`);
+  }
+
+  // 20. Stage 6 Verification: Randomized Exam Paper Generation, Real MNA+MCQ Grading & LearningProfile Tracking
+  {
+    let seed = 42;
+    const seededRng = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    // Force a wiring exam paper (roll ~ 0.60)
+    const paper = generateRandomExamPaper(() => 0.6);
+    assert(paper.practicalKind === 'wiring' && Boolean(paper.expSpec) && paper.initialDoc.wires.length === 0, 'Wiring exam should strip wires');
+    assert(paper.questions.length === 3, `Expected 3 MCQs, got ${paper.questions.length}`);
+
+    // Unwired submission should fail practical (score low), whereas correctly wired preset + right MCQs scores 100!
+    const psu = { ...defaultPsu(), ...(paper.expSpec!.recommendedInstruments?.psu ?? {}) };
+    const gen = { ...defaultGen(), ...(paper.expSpec!.recommendedInstruments?.sigGen ?? {}) };
+    const unwiredSnap = new CircuitSolver().step(paper.initialDoc, 0.002, psu, gen);
+    const badRes = gradeExamPaper(paper, paper.initialDoc, unwiredSnap, psu, gen, {});
+    assert(!badRes.passed && badRes.theoryScore === 0, `Unwired blank exam must fail: got ${badRes.totalScore}`);
+
+    const solvedDoc = cloneDoc(paper.expSpec!.circuit);
+    const sSolved = new CircuitSolver();
+    if (paper.expSpec!.prechargeDC) sSolved.prechargeCapacitorsToDC(solvedDoc, psu, gen);
+    let spSolved = sSolved.step(solvedDoc, 0.002, psu, gen);
+    for (let k = 0; k < 10; k++) spSolved = sSolved.step(solvedDoc, 0.002, psu, gen);
+    const perfectAns: Record<string, number> = {};
+    for (const q of paper.questions) perfectAns[q.id] = q.correctIndex;
+    const goodRes = gradeExamPaper(paper, solvedDoc, spSolved, psu, gen, perfectAns);
+    assert(goodRes.passed && goodRes.theoryScore === 30 && goodRes.totalScore >= 90, `Solved exam expected >=90, got ${goodRes.totalScore}`);
+
+    // Test LearningProfileStore recording, wrong question & weak topic aggregation
+    const store = new LearningProfileStore('__test_only__');
+    store.recordExperimentGrade(paper.expSpec!.id, paper.expSpec!.title, paper.expSpec!.category, 95, 'Pass');
+    store.recordExamAttempt(
+      {
+        paperTitle: paper.title,
+        practicalKind: paper.practicalKind,
+        practicalScore: badRes.practicalScore,
+        theoryScore: 10,
+        totalScore: badRes.practicalScore + 10,
+        passed: false,
+        durationSec: 45,
+        weakTopics: [paper.topic],
+      },
+      [
+        {
+          sourceId: paper.questions[0].expId,
+          sourceTitle: paper.title,
+          topic: paper.questions[0].topic,
+          question: paper.questions[0].question,
+          userChoice: '错误选项',
+          correctAnswer: paper.questions[0].options[paper.questions[0].correctIndex],
+          explanation: paper.questions[0].explanation,
+        },
+      ]
+    );
+    const sum = store.getSummary(28);
+    assert(sum.completedCount === 1 && sum.unresolvedWrongCount === 1 && sum.topWeakTopics.length >= 1, 'LearningProfile summary mismatch');
+    const randPaper = generateRandomExamPaper(seededRng);
+    assert(randPaper.questions.length === 3, 'Seeded random exam generation failed');
+    results.push(`PASS Stage 6 Exam & Profile: Unwired(${badRes.totalScore}pt) vs Solved(${goodRes.totalScore}pt), Profile(done=${sum.completedCount}/28, wrong=${sum.unresolvedWrongCount})`);
   }
 
   console.log('\n=== CIRCUIT SOLVER PHYSICS VERIFICATION ===');
