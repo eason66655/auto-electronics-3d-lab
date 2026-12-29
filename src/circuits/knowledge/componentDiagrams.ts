@@ -522,18 +522,21 @@ export function getInternalStructureSvg(type: ComponentType): string {
       const isNpn = type === 'npn';
       const c1 = isNpn ? '#38bdf8' : '#ef4444';
       const c2 = isNpn ? '#ef4444' : '#38bdf8';
-      const l1 = isNpn ? 'N++ 发射区 E' : 'P++ 发射区 E';
-      const l2 = isNpn ? '薄 P 基区 B' : '薄 N 基区 B';
-      const l3 = isNpn ? 'N 集电区 C' : 'P 集电区 C';
+      const t1 = isNpn ? 'N++' : 'P++';
+      const t2 = isNpn ? '薄 P' : '薄 N';
+      const t3 = isNpn ? 'N 型' : 'P 型';
       return wrap(`
-        <rect x="28" y="32" width="56" height="52" fill="${c1}" fill-opacity="0.28" stroke="${c1}" stroke-width="2"/>
-        <rect x="84" y="32" width="38" height="52" fill="${c2}" fill-opacity="0.32" stroke="${c2}" stroke-width="2"/>
-        <rect x="122" y="32" width="90" height="52" fill="${c1}" fill-opacity="0.2" stroke="${c1}" stroke-width="2"/>
-        <text x="56" y="62" text-anchor="middle" fill="#e2e8f0" font-size="10">${l1}</text>
-        <text x="103" y="62" text-anchor="middle" fill="#e2e8f0" font-size="10">${l2}</text>
-        <text x="167" y="62" text-anchor="middle" fill="#e2e8f0" font-size="10">${l3}</text>
-        <text x="120" y="18" text-anchor="middle" fill="#f59e0b" font-size="10">重掺杂发射区 + 极薄基区 + 大面积集电区</text>
-        <text x="120" y="106" text-anchor="middle" fill="#cbd5e1" font-size="10">发射结正偏、集电结反偏 → Ic = β·Ib 电流控制</text>
+        <rect x="20" y="30" width="64" height="54" fill="${c1}" fill-opacity="0.26" stroke="${c1}" stroke-width="2"/>
+        <rect x="84" y="30" width="50" height="54" fill="${c2}" fill-opacity="0.30" stroke="${c2}" stroke-width="2"/>
+        <rect x="134" y="30" width="86" height="54" fill="${c1}" fill-opacity="0.18" stroke="${c1}" stroke-width="2"/>
+        <text x="52" y="52" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">${t1}</text>
+        <text x="52" y="68" text-anchor="middle" fill="#cbd5e1" font-size="9.5">发射区 E</text>
+        <text x="109" y="52" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">${t2}</text>
+        <text x="109" y="68" text-anchor="middle" fill="#cbd5e1" font-size="9.5">基区 B</text>
+        <text x="177" y="52" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="700">${t3}</text>
+        <text x="177" y="68" text-anchor="middle" fill="#cbd5e1" font-size="9.5">集电区 C</text>
+        <text x="120" y="18" text-anchor="middle" fill="#f59e0b" font-size="9.5">重掺杂发射区 + 极薄基区 + 大面积集电区</text>
+        <text x="120" y="104" text-anchor="middle" fill="#cbd5e1" font-size="9.5">发射结正偏、集电结反偏 → Ic = β·Ib 电流控制</text>
       `);
     }
     case 'nmos':

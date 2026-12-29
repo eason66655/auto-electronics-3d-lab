@@ -115,9 +115,11 @@ export class ChassisLabController {
     garageCareer.subscribe(() => this.syncThermal());
     const chLeft = this.rootEl.querySelector<HTMLElement>('#ch-panel-left');
     if (chLeft) attachPanelResizer(chLeft, 'left');
-    if (window.matchMedia('(max-width: 860px)').matches) {
-      chLeft?.classList.add('collapsed');
-    }
+    const syncChResp = () => {
+      chLeft?.classList.toggle('collapsed', window.matchMedia('(max-width: 1080px)').matches);
+    };
+    syncChResp();
+    window.matchMedia('(max-width: 1080px)').addEventListener('change', syncChResp);
   }
 
   public launchWorkOrderById(woId: string): void {

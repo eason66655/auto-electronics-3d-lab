@@ -7,6 +7,7 @@ export interface InstrumentWindowSpec {
   defaultLeft: number;
   defaultTop: number;
   defaultWidth: number;
+  align?: 'left' | 'right';
   supportsCompact?: boolean;
   onResize?: () => void;
   onClose?: () => void;
@@ -146,11 +147,26 @@ export class InstrumentWindowManager {
     m.winEl.style.zIndex = String(++this.topZ);
   }
 
+  private positionSmart(m: ManagedWindow): void {
+    if (m.docked || window.innerWidth <= 720) return;
+    const hostW = this.hostEl.clientWidth || window.innerWidth;
+    const leftW = this.hostEl.querySelector('#cl-panel-left:not(.collapsed)')?.getBoundingClientRect().width ?? 48;
+    const rightW = this.hostEl.querySelector('#cl-inspector-right:not(.collapsed)')?.getBoundingClientRect().width ?? 16;
+    const w = m.spec.defaultWidth;
+    const minX = Math.round(leftW + 10);
+    const maxX = Math.max(minX, Math.round(hostW - rightW - w - 10));
+    const targetX = m.spec.align === 'right' ? maxX : Math.min(maxX, Math.max(minX, m.spec.defaultLeft));
+    m.winEl.style.left = `${targetX}px`;
+    m.winEl.style.top = `${m.spec.defaultTop}px`;
+  }
+
   public open(id: string): void {
     const m = this.windows.get(id);
     if (!m) return;
     m.minimized = false;
+    const wasHidden = m.winEl.classList.contains('hidden');
     m.winEl.classList.remove('hidden', 'minimized');
+    if (wasHidden) this.positionSmart(m);
     this.bringToFront(id);
     m.spec.onResize?.();
   }

@@ -119,9 +119,11 @@ export class PowerLabController {
     garageCareer.subscribe(() => this.syncThermal());
     const pwLeft = this.rootEl.querySelector<HTMLElement>('#pw-panel-left');
     if (pwLeft) attachPanelResizer(pwLeft, 'left');
-    if (window.matchMedia('(max-width: 860px)').matches) {
-      pwLeft?.classList.add('collapsed');
-    }
+    const syncPwResp = () => {
+      pwLeft?.classList.toggle('collapsed', window.matchMedia('(max-width: 1080px)').matches);
+    };
+    syncPwResp();
+    window.matchMedia('(max-width: 1080px)').addEventListener('change', syncPwResp);
   }
 
   public launchWorkOrderById(woId: string): void {

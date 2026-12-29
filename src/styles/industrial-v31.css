@@ -11,6 +11,35 @@ html, body {
   font-family: var(--font-sans) !important;
 }
 
+/* Re-assert V3.1 semantic token bridge AFTER main.css so Dark & Light themes stay 100% unified */
+:root,
+[data-theme='dark'],
+[data-theme='light'] {
+  --bg-deep: var(--ind-bg-0);
+  --bg-surface: var(--ind-bg-1);
+  --bg-surface-strong: var(--ind-bg-2);
+  --bg-base: var(--ind-bg-0);
+  --bg-panel: var(--ind-bg-2);
+  --bg-panel-solid: var(--ind-bg-1);
+  --bg-card: var(--ind-bg-2);
+  --bg-card-hover: var(--ind-hover);
+  --border-hairline: var(--ind-border);
+  --border-subtle: var(--ind-border-subtle);
+  --border-strong: var(--ind-border-strong);
+  --border-active: var(--ind-accent-border);
+  --text-primary: var(--ind-text-1);
+  --text-secondary: var(--ind-text-2);
+  --text-muted: var(--ind-text-3);
+  --accent-cyan: var(--ind-accent);
+  --accent-blue: var(--ind-accent);
+  --accent-emerald: var(--ind-ok);
+  --accent-amber: var(--ind-warn);
+  --accent-rose: var(--ind-fault);
+  --accent-red: var(--ind-fault);
+  --shadow-floating: var(--ind-shadow-win);
+  --footer-h: 40px;
+}
+
 /* Remove marketing splash & excessive blur across all surfaces */
 .panel,
 .control-dock,
@@ -32,15 +61,20 @@ html, body {
 /* ================= TOP INDUSTRIAL NAVIGATION BAR (44px) ================= */
 .lab-header {
   height: var(--header-h) !important;
+  min-height: var(--header-h) !important;
+  max-height: var(--header-h) !important;
   background: var(--ind-bg-1) !important;
   border-bottom: 1px solid var(--ind-border) !important;
   box-shadow: none !important;
   padding: 0 var(--sp-3) !important;
-  gap: var(--sp-3) !important;
+  gap: var(--sp-2) !important;
+  flex-wrap: nowrap !important;
+  overflow: hidden !important;
 }
 
 .brand {
   gap: var(--sp-2) !important;
+  flex-shrink: 0 !important;
 }
 
 .brand-mark {
@@ -51,6 +85,7 @@ html, body {
   border: 1px solid var(--ind-border) !important;
   box-shadow: none !important;
   color: var(--ind-accent) !important;
+  flex-shrink: 0;
 }
 
 .brand-text h1 {
@@ -58,6 +93,7 @@ html, body {
   font-weight: 600 !important;
   color: var(--ind-text-1) !important;
   letter-spacing: -0.01em !important;
+  white-space: nowrap !important;
 }
 
 /* Eliminate decorative marketing English subtitle */
@@ -66,13 +102,22 @@ html, body {
 }
 
 .system-tabs {
+  order: 0 !important;
+  width: auto !important;
   background: var(--ind-bg-0) !important;
   border: 1px solid var(--ind-border-subtle) !important;
   border-radius: var(--rad-md) !important;
   padding: 2px !important;
   gap: 2px !important;
   box-shadow: none !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  flex-wrap: nowrap !important;
+  justify-content: flex-start !important;
+  overflow-x: auto !important;
+  scrollbar-width: none;
 }
+.system-tabs::-webkit-scrollbar { display: none; }
 
 .sys-tab {
   border-radius: var(--rad-sm) !important;
@@ -82,6 +127,18 @@ html, body {
   color: var(--ind-text-2) !important;
   border: 1px solid transparent !important;
   gap: 6px !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.header-actions {
+  order: 0 !important;
+  width: auto !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex-wrap: nowrap !important;
+  flex: 0 0 auto !important;
 }
 
 .sys-tab:hover {
@@ -134,6 +191,8 @@ html, body {
   padding: 0 8px !important;
   background: transparent !important;
   border-color: transparent !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 .hdr-btn:hover {
@@ -176,6 +235,8 @@ html, body {
   font-family: var(--font-mono);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 .hdr-sim-dot {
@@ -389,27 +450,34 @@ html, body {
 /* ================= VIEWPORT TOP TOOL STRIP (Circuit Lab) ================= */
 .cl-inst-launcher {
   top: 8px !important;
-  left: calc(var(--left-panel-w) + 12px) !important;
-  right: auto !important;
-  max-width: calc(100vw - var(--left-panel-w) - var(--right-panel-w) - 24px) !important;
+  left: calc(var(--left-panel-w) + 10px) !important;
+  right: calc(var(--right-panel-w) + 10px) !important;
+  width: fit-content !important;
+  max-width: calc(100vw - var(--left-panel-w) - var(--right-panel-w) - 20px) !important;
   padding: 3px !important;
-  gap: 3px !important;
+  gap: 2px !important;
   background: var(--ind-bg-1) !important;
   border: 1px solid var(--ind-border) !important;
   border-radius: var(--rad-md) !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  scrollbar-width: none;
 }
+.cl-inst-launcher::-webkit-scrollbar { display: none; }
 
 .cl-drawer-left.collapsed ~ .cl-inst-launcher {
   left: 52px !important;
-  max-width: calc(100vw - var(--right-panel-w) - 68px) !important;
+  max-width: calc(100vw - var(--right-panel-w) - 64px) !important;
 }
 
 .cl-inst-launcher .inst-pill {
   height: 26px;
-  padding: 0 8px !important;
+  padding: 0 7px !important;
   font-size: 11px !important;
   border-color: transparent !important;
   background: transparent !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
 }
 
 .cl-inst-launcher .inst-pill:hover {
@@ -498,6 +566,7 @@ body.focus-lab-mode .viewcube-widget {
   width: 100% !important;
   max-width: 100% !important;
   height: var(--footer-h) !important;
+  min-height: var(--footer-h) !important;
   border-radius: 0 !important;
   border-left: none !important;
   border-right: none !important;
@@ -506,8 +575,95 @@ body.focus-lab-mode .viewcube-widget {
   background: var(--ind-bg-1) !important;
   padding: 0 var(--sp-3) !important;
   gap: var(--sp-2) !important;
-  justify-content: space-between;
+  justify-content: flex-start !important;
+  align-items: center !important;
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none;
   z-index: 30;
+}
+.cl-dock::-webkit-scrollbar,
+.control-dock::-webkit-scrollbar { display: none; }
+
+.control-dock .dock-group,
+.control-dock .dock-row {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 6px !important;
+  flex-shrink: 0 !important;
+  min-width: auto !important;
+  white-space: nowrap !important;
+}
+
+.control-dock .dock-label {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  margin: 0 !important;
+  font-size: 10.5px !important;
+  color: var(--ind-text-2) !important;
+  white-space: nowrap !important;
+}
+
+.control-dock .dock-label strong {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums;
+  color: var(--ind-accent) !important;
+  font-size: 10.5px !important;
+}
+
+.control-dock input[type='range'] {
+  width: 68px !important;
+  margin: 0 !important;
+}
+
+.control-dock .play-btn {
+  height: 24px !important;
+  padding: 0 9px !important;
+  font-size: 11px !important;
+  border-radius: var(--rad-sm) !important;
+  background: var(--ind-bg-2) !important;
+  border: 1px solid var(--ind-border) !important;
+  color: var(--ind-text-1) !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.control-dock .play-btn.active {
+  background: var(--ind-accent) !important;
+  border-color: var(--ind-accent) !important;
+  color: #0d1117 !important;
+  font-weight: 600 !important;
+}
+
+[data-theme='light'] .control-dock .play-btn.active {
+  background: var(--ind-accent) !important;
+  border-color: var(--ind-accent) !important;
+  color: #ffffff !important;
+}
+
+.control-dock .mini-seg {
+  display: inline-flex !important;
+  gap: 2px !important;
+  background: var(--ind-bg-0) !important;
+  border: 1px solid var(--ind-border-subtle) !important;
+  padding: 2px !important;
+  border-radius: var(--rad-sm) !important;
+}
+
+.control-dock .mini-seg .seg-btn {
+  height: 22px !important;
+  padding: 0 7px !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+.control-dock .mini-seg .seg-btn.active {
+  background: var(--ind-accent-bg) !important;
+  border-color: var(--ind-accent-border) !important;
+  color: var(--ind-accent) !important;
 }
 
 .cl-controls-hint {
@@ -947,13 +1103,76 @@ body.focus-lab-mode .viewcube-widget {
   font-weight: 600;
 }
 
-/* ================= LIGHT THEME EXPLICIT COMPONENT FIXES ================= */
+/* ================= LIGHT THEME EXPLICIT COMPONENT FIXES (WCAG AA) ================= */
+.tree-name,
+.prc-name,
+.exp-title,
+.tile-name,
+.part-name {
+  color: var(--ind-text-1) !important;
+}
+
+.tree-code,
+.prc-cat,
+.legend-title {
+  color: var(--ind-text-3) !important;
+}
+
+.tree-item:hover {
+  background: var(--ind-hover) !important;
+}
+
+.tree-item.selected {
+  background: var(--ind-accent-bg) !important;
+  border-color: var(--ind-accent-border) !important;
+}
+
+.tree-eye-btn {
+  color: var(--ind-text-2) !important;
+}
+.tree-eye-btn:hover {
+  background: var(--ind-hover) !important;
+  color: var(--ind-text-1) !important;
+}
+
+.signal-legend {
+  background: var(--ind-bg-0) !important;
+  border-top: 1px solid var(--ind-border) !important;
+}
+
+.legend-item {
+  color: var(--ind-text-2) !important;
+}
+
+.cl-tab-bar {
+  background: var(--ind-bg-1) !important;
+  border-bottom: 1px solid var(--ind-border) !important;
+}
+
+.cl-tab {
+  color: var(--ind-text-2) !important;
+}
+.cl-tab:hover {
+  color: var(--ind-text-1) !important;
+  background: var(--ind-hover) !important;
+}
+.cl-tab.active {
+  background: var(--ind-accent-bg) !important;
+  border-color: var(--ind-accent-border) !important;
+  color: var(--ind-accent) !important;
+}
+
 [data-theme='light'] .component-item,
 [data-theme='light'] .lib-tile,
 [data-theme='light'] .exp-card,
 [data-theme='light'] .prop-card,
 [data-theme='light'] .info-block,
 [data-theme='light'] .kn-modal-dialog,
+[data-theme='light'] .kn-card,
+[data-theme='light'] .kn-model-card,
+[data-theme='light'] .kn-fail-item,
+[data-theme='light'] .part-row-compact,
+[data-theme='light'] .pw-live-strip,
 [data-theme='light'] .diag-item,
 [data-theme='light'] .an-card,
 [data-theme='light'] .exam-q-card,
@@ -966,13 +1185,45 @@ body.focus-lab-mode .viewcube-widget {
   color: var(--ind-text-1) !important;
 }
 
+[data-theme='light'] .kn-modal-header,
+[data-theme='light'] .kn-card-head,
+[data-theme='light'] .panel-header,
+[data-theme='light'] .cl-hint-strip,
+[data-theme='light'] .kn-formula-box,
+[data-theme='light'] .kn-pin-table th {
+  background: var(--ind-bg-1) !important;
+  border-color: var(--ind-border) !important;
+  color: var(--ind-text-1) !important;
+}
+
+[data-theme='light'] .kn-pin-table td,
+[data-theme='light'] .kn-plain-text,
+[data-theme='light'] .kn-bullet-list li,
+[data-theme='light'] .kn-step-list li,
+[data-theme='light'] .kn-struct-note {
+  color: var(--ind-text-2) !important;
+}
+
+[data-theme='light'] .kn-photo-frame,
+[data-theme='light'] .kn-diagram-box {
+  background: #edf1f5 !important;
+  border-color: var(--ind-border) !important;
+}
+
+[data-theme='light'] .kn-photo-fallback {
+  color: var(--ind-text-2) !important;
+  background: var(--ind-bg-1) !important;
+}
+
 [data-theme='light'] h2,
 [data-theme='light'] h3,
 [data-theme='light'] h4,
 [data-theme='light'] strong,
 [data-theme='light'] .tile-name,
 [data-theme='light'] .exp-title,
-[data-theme='light'] .part-name {
+[data-theme='light'] .part-name,
+[data-theme='light'] .tree-name,
+[data-theme='light'] .inst-title {
   color: var(--ind-text-1) !important;
 }
 
@@ -1011,70 +1262,118 @@ body.focus-lab-mode .panel-resize-handle {
 }
 body.focus-lab-mode .cl-inst-launcher {
   left: 170px !important;
+  right: 12px !important;
   max-width: calc(100vw - 184px) !important;
 }
 
-/* ================= RESPONSIVE LAPTOP / TABLET / MOBILE (390x844) ================= */
+/* ================= RESPONSIVE LAPTOP / TABLET / MOBILE (1280 -> 390x844) ================= */
 @media (max-width: 1366px) {
   :root {
-    --left-panel-w: 228px;
-    --right-panel-w: 280px;
+    --left-panel-w: 222px;
+    --right-panel-w: 268px;
   }
 }
 
-@media (max-width: 1024px) {
-  .cl-inspector-right {
-    width: min(86vw, 310px) !important;
+@media (max-width: 1280px) {
+  :root {
+    --left-panel-w: 212px;
+    --right-panel-w: 256px;
+  }
+  .cl-inst-launcher .inst-pill {
+    padding: 0 5px !important;
+    font-size: 10.5px !important;
+  }
+  #hdr-sim-text {
+    display: none;
+  }
+}
+
+@media (max-width: 1080px) {
+  .brand-text,
+  #hdr-career-text {
+    display: none !important;
+  }
+  .lab-header {
+    padding: 0 8px !important;
+    gap: 6px !important;
+  }
+  .sys-tab {
+    padding: 4px 8px !important;
+    font-size: 11.5px !important;
+  }
+  .panel-left:not(.collapsed),
+  .cl-drawer-left:not(.collapsed),
+  .pw-drawer-left:not(.collapsed) {
+    top: 8px !important;
+    left: 8px !important;
+    bottom: calc(var(--footer-h) + 8px) !important;
+    width: min(82vw, 276px) !important;
+    border: 1px solid var(--ind-border) !important;
+    border-radius: var(--rad-md) !important;
     z-index: 36 !important;
   }
-  .cl-inst-launcher {
-    left: 52px !important;
-    right: 52px !important;
-    max-width: calc(100vw - 104px) !important;
+  .cl-inspector-right:not(.collapsed),
+  .panel-right:not(.collapsed) {
+    top: 46px !important;
+    right: 8px !important;
+    bottom: calc(var(--footer-h) + 8px) !important;
+    width: min(84vw, 300px) !important;
+    border: 1px solid var(--ind-border) !important;
+    border-radius: var(--rad-md) !important;
+    z-index: 36 !important;
+  }
+  .panel-left.collapsed,
+  .cl-drawer-left.collapsed,
+  .pw-drawer-left.collapsed,
+  .cl-inspector-right.collapsed {
+    width: 36px !important;
+    height: 36px !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+  }
+  .cl-inst-launcher,
+  .cl-drawer-left.collapsed ~ .cl-inst-launcher {
+    left: 50px !important;
+    right: 50px !important;
+    width: auto !important;
+    max-width: calc(100vw - 100px) !important;
   }
   .circuit-lab-workspace .viewcube-widget {
     right: 10px !important;
   }
 }
 
-@media (max-width: 860px) {
-  :root {
-    --header-h: auto;
-    --footer-h: 40px;
+@media (max-width: 720px) {
+  #btn-global-obd,
+  #btn-global-thermal,
+  #btn-toggle-labels,
+  #btn-toggle-scope,
+  #btn-reset-view,
+  #btn-focus-mode,
+  #btn-fullscreen,
+  #btn-open-career,
+  .hdr-divider,
+  .hdr-sim-badge {
+    display: none !important;
   }
-  .lab-header {
-    height: auto !important;
-    padding: 6px 8px !important;
+  .sys-tab {
+    padding: 4px 7px !important;
+    font-size: 11px !important;
   }
-  .panel-left,
-  .cl-drawer-left,
-  .pw-drawer-left {
-    top: 8px !important;
-    left: 8px !important;
-    bottom: calc(var(--footer-h) + 8px) !important;
-    width: min(84vw, 286px) !important;
-    border: 1px solid var(--ind-border) !important;
-    border-radius: var(--rad-md) !important;
-  }
-  .cl-inspector-right {
-    top: 46px !important;
-    right: 8px !important;
-    bottom: calc(var(--footer-h) + 8px) !important;
-    width: min(88vw, 320px) !important;
-    border: 1px solid var(--ind-border) !important;
-    border-radius: var(--rad-md) !important;
+  .sys-tab .ui-ico {
+    display: none !important;
   }
   .inst-win {
     left: 8px !important;
     right: 8px !important;
-    top: 48px !important;
+    top: 46px !important;
     width: calc(100vw - 16px) !important;
     max-width: calc(100vw - 16px) !important;
     max-height: min(62vh, 450px) !important;
     resize: none !important;
   }
   .viewcube-widget {
-    transform: scale(0.84);
+    transform: scale(0.8);
     transform-origin: bottom right;
     bottom: calc(var(--footer-h) + 6px);
   }

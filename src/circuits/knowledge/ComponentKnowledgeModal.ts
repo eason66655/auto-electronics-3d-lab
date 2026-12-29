@@ -7,6 +7,7 @@ import {
   type BuiltComponentVisual,
 } from '../scene/ComponentMeshFactory';
 import { evalLdrResistance, evalNtcResistance } from '../solver/CircuitSolver';
+import { icon } from '../../ui/icons';
 import type { ComponentType, PlacedComponent } from '../types';
 import {
   getComponentKnowledge,
@@ -197,14 +198,14 @@ export class ComponentKnowledgeModal {
           <div class="kn-grid-2">
             <section class="kn-card">
               <div class="kn-card-head">
-                <h3>📷 真实实物照片 <small>(Wikimedia Commons 实拍/许可溯源)</small></h3>
+                <h3>${icon('camera', 13)} 真实实物照片 <small>(Wikimedia Commons 实拍/许可溯源)</small></h3>
               </div>
               ${photoHtml}
             </section>
 
             <section class="kn-card">
               <div class="kn-card-head">
-                <h3>🧊 可交互 3D 结构模型 <small>(左键旋转 · 滚轮缩放 · 右键平移)</small></h3>
+                <h3>${icon('cube3d', 13)} 可交互 3D 结构模型 <small>(左键旋转 · 滚轮缩放 · 右键平移)</small></h3>
                 <div class="kn-3d-tools">
                   <button class="seg-btn active" id="kn-3d-spin">自动旋转</button>
                   <button class="seg-btn" id="kn-3d-reset">复位</button>
@@ -217,12 +218,12 @@ export class ComponentKnowledgeModal {
           <!-- Row 2: Standard Circuit Symbol + Internal Structure Cutaway -->
           <div class="kn-grid-2">
             <section class="kn-card">
-              <div class="kn-card-head"><h3>📐 标准电路符号 (GB/IEC)</h3></div>
+              <div class="kn-card-head"><h3>${icon('schematic2d', 13)} 标准电路符号 (GB/IEC)</h3></div>
               <div class="kn-diagram-box">${getStandardSchematicSvg(type)}</div>
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>🔬 内部结构示意图</h3></div>
+              <div class="kn-card-head"><h3>${icon('layers', 13)} 内部结构示意图</h3></div>
               <div class="kn-diagram-box">${getInternalStructureSvg(type)}</div>
               <p class="kn-struct-note">${kn.internalStructureNote}</p>
             </section>
@@ -231,7 +232,7 @@ export class ComponentKnowledgeModal {
           <!-- Row 3: Pin Table + Plain Working Principle -->
           <div class="kn-grid-2">
             <section class="kn-card">
-              <div class="kn-card-head"><h3>📌 引脚名称与功能定义</h3></div>
+              <div class="kn-card-head"><h3>${icon('pin', 13)} 引脚名称与功能定义</h3></div>
               <table class="kn-pin-table">
                 <thead><tr><th>引脚</th><th>角色</th><th>电气功能说明</th></tr></thead>
                 <tbody>${pinsHtml}</tbody>
@@ -239,7 +240,7 @@ export class ComponentKnowledgeModal {
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>💡 通俗工作原理与核心公式</h3></div>
+              <div class="kn-card-head"><h3>${icon('bookOpen', 13)} 通俗工作原理与核心公式</h3></div>
               <p class="kn-plain-text">${kn.plainPrinciple}</p>
               <div class="kn-formula-box">${kn.keyFormula}</div>
             </section>
@@ -248,7 +249,7 @@ export class ComponentKnowledgeModal {
           <!-- Row 4: Live Interactive Dynamic Working-Process Demo -->
           <section class="kn-card kn-demo-card">
             <div class="kn-card-head">
-              <h3>⚡ 动态工作过程交互演示 <small>${kn.demoTitle}</small></h3>
+              <h3>${icon('activity', 13)} 动态工作过程交互演示 <small>${kn.demoTitle}</small></h3>
               <span class="kn-demo-readout" id="kn-demo-readout">实时计算中...</span>
             </div>
             <div class="kn-demo-layout">
@@ -260,12 +261,12 @@ export class ComponentKnowledgeModal {
           <!-- Row 5: Models & Datasheets + Automotive Applications -->
           <div class="kn-grid-2">
             <section class="kn-card">
-              <div class="kn-card-head"><h3>📑 常见工业/车规型号与数据手册</h3></div>
+              <div class="kn-card-head"><h3>${icon('fileText', 13)} 常见工业/车规型号与数据手册</h3></div>
               <div class="kn-model-list">${modelsHtml}</div>
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>🚗 实车汽车电子应用实例</h3></div>
+              <div class="kn-card-head"><h3>${icon('chassis', 13)} 实车汽车电子应用实例</h3></div>
               <ul class="kn-bullet-list">${appsHtml}</ul>
             </section>
           </div>
@@ -273,12 +274,12 @@ export class ComponentKnowledgeModal {
           <!-- Row 6: Multimeter Test Steps + Failure Modes -->
           <div class="kn-grid-2">
             <section class="kn-card">
-              <div class="kn-card-head"><h3>🧰 万用表实操检测方法</h3></div>
+              <div class="kn-card-head"><h3>${icon('dmm', 13)} 万用表实操检测方法</h3></div>
               <ol class="kn-step-list">${dmmHtml}</ol>
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>⚠️ 常见损坏原因与实车故障表现</h3></div>
+              <div class="kn-card-head"><h3>${icon('alertTriangle', 13)} 常见损坏原因与实车故障表现</h3></div>
               <div class="kn-fail-list">${failHtml}</div>
             </section>
           </div>
@@ -287,6 +288,16 @@ export class ComponentKnowledgeModal {
     `;
 
     // Wire events
+    const photoImg = this.overlayEl.querySelector<HTMLImageElement>('.kn-photo-frame img');
+    const photoFb = this.overlayEl.querySelector<HTMLElement>('.kn-photo-fallback');
+    if (photoImg && photoFb) {
+      const showFb = () => {
+        photoImg.style.display = 'none';
+        photoFb.classList.remove('hidden');
+      };
+      photoImg.addEventListener('error', showFb);
+      if (photoImg.complete && photoImg.naturalWidth === 0) showFb();
+    }
     this.overlayEl.querySelector('#kn-btn-close')?.addEventListener('click', () => this.close());
     this.overlayEl.querySelector('#kn-btn-add')?.addEventListener('click', () => {
       this.callbacks.onAddToBench?.(this.currentType);

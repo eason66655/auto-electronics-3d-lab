@@ -112,9 +112,11 @@ export class CanLabController {
     garageCareer.subscribe(() => this.syncThermal());
     const cnLeft = this.rootEl.querySelector<HTMLElement>('#cn-panel-left');
     if (cnLeft) attachPanelResizer(cnLeft, 'left');
-    if (window.matchMedia('(max-width: 860px)').matches) {
-      cnLeft?.classList.add('collapsed');
-    }
+    const syncCnResp = () => {
+      cnLeft?.classList.toggle('collapsed', window.matchMedia('(max-width: 1080px)').matches);
+    };
+    syncCnResp();
+    window.matchMedia('(max-width: 1080px)').addEventListener('change', syncCnResp);
   }
 
   public launchWorkOrderById(woId: string): void {

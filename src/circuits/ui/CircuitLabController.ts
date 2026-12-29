@@ -373,12 +373,18 @@ export class CircuitLabController {
     this.loadExperiment(ALL_EXPERIMENTS[0], true);
     this.winMgr.closeAll();
     this.syncLauncherActiveStates();
-    if (window.matchMedia('(max-width: 1024px)').matches) {
-      rightInspEl?.classList.add('collapsed');
-    }
-    if (window.matchMedia('(max-width: 860px)').matches) {
-      leftDrawerEl?.classList.add('collapsed');
-    }
+    const syncResponsiveDrawers = () => {
+      const compact = window.matchMedia('(max-width: 1080px)').matches;
+      if (compact) {
+        rightInspEl?.classList.add('collapsed');
+        leftDrawerEl?.classList.add('collapsed');
+      } else {
+        leftDrawerEl?.classList.remove('collapsed');
+        rightInspEl?.classList.remove('collapsed');
+      }
+    };
+    syncResponsiveDrawers();
+    window.matchMedia('(max-width: 1080px)').addEventListener('change', syncResponsiveDrawers);
   }
 
   public setActive(active: boolean): void {
@@ -785,16 +791,16 @@ export class CircuitLabController {
   }
 
   private mountFloatingToolWindows(): void {
-    const specs: { id: FloatingToolId; title: string; sub?: string; x: number; y: number; w: number; compact?: boolean }[] = [
-      { id: 'dmm', title: '数字万用表', sub: 'DMM', x: 274, y: 46, w: 306, compact: true },
-      { id: 'scope', title: '双通道示波器', sub: '2CH DSO', x: 594, y: 46, w: 382, compact: true },
-      { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 274, y: 390, w: 300, compact: true },
-      { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 594, y: 390, w: 316, compact: true },
-      { id: 'diag', title: '实时电路诊断', x: 300, y: 54, w: 348 },
-      { id: 'manual', title: '实验指导手册与误差对照', x: 280, y: 46, w: 430 },
-      { id: 'analysis', title: '可视化电路分析与节点 KCL', x: 320, y: 48, w: 400 },
-      { id: 'free', title: '自由实验工作台方案库', x: 300, y: 54, w: 360 },
-      { id: 'exam', title: '随机实训考核试卷', x: 290, y: 46, w: 420 },
+    const specs: { id: FloatingToolId; title: string; sub?: string; x: number; y: number; w: number; align?: 'left' | 'right'; compact?: boolean }[] = [
+      { id: 'dmm', title: '数字万用表', sub: 'DMM', x: 266, y: 46, w: 300, align: 'left', compact: true },
+      { id: 'scope', title: '双通道示波器', sub: '2CH DSO', x: 740, y: 46, w: 374, align: 'right', compact: true },
+      { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 266, y: 380, w: 296, align: 'left', compact: true },
+      { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 740, y: 380, w: 312, align: 'right', compact: true },
+      { id: 'diag', title: '实时电路诊断', x: 266, y: 46, w: 344, align: 'left' },
+      { id: 'manual', title: '实验指导手册与误差对照', x: 266, y: 46, w: 388, align: 'left' },
+      { id: 'analysis', title: '可视化电路分析与节点 KCL', x: 266, y: 46, w: 386, align: 'left' },
+      { id: 'free', title: '自由实验工作台方案库', x: 266, y: 46, w: 356, align: 'left' },
+      { id: 'exam', title: '随机实训考核试卷', x: 266, y: 46, w: 400, align: 'left' },
     ];
     for (const sp of specs) {
       const sheet = this.rootEl.querySelector<HTMLElement>(`[data-tool-sheet="${sp.id}"]`);
@@ -808,6 +814,7 @@ export class CircuitLabController {
           defaultLeft: sp.x,
           defaultTop: sp.y,
           defaultWidth: sp.w,
+          align: sp.align,
           supportsCompact: sp.compact,
           onResize: sp.id === 'scope' ? () => this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor) : undefined,
           onClose: () => this.syncLauncherActiveStates(),

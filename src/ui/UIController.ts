@@ -104,11 +104,20 @@ export class UIController {
       this.renderEmsWorkOrderList();
     });
 
-    // Auto-collapse left drawer on phones so the 3D engine gets 100% of the screen!
-    if (window.matchMedia('(max-width: 860px)').matches) {
-      document.getElementById('panel-left')?.classList.add('collapsed');
-      this.btnCollapseLeft.textContent = '▶';
-    }
+    // Auto-collapse left drawer on tablets & phones so the 3D engine gets >85% viewport!
+    const syncEmsResponsive = () => {
+      const compact = window.matchMedia('(max-width: 1080px)').matches;
+      const pLeft = document.getElementById('panel-left');
+      if (compact) {
+        pLeft?.classList.add('collapsed');
+        this.btnCollapseLeft.textContent = '▶';
+      } else {
+        pLeft?.classList.remove('collapsed');
+        this.btnCollapseLeft.textContent = '◀';
+      }
+    };
+    syncEmsResponsive();
+    window.matchMedia('(max-width: 1080px)').addEventListener('change', syncEmsResponsive);
 
     // Update live telemetry & oscilloscope in animation loop
     this.engine.addFrameHook((_dt, elapsed) => {
