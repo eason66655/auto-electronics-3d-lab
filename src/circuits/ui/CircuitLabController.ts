@@ -33,6 +33,7 @@ import type {
   WaveformType,
   WireEndpoint,
 } from '../types';
+import { ComponentKnowledgeModal } from '../knowledge/ComponentKnowledgeModal';
 import { CircuitBenchOscilloscope } from './CircuitOscilloscope';
 import { getComponentSvgIcon } from './ComponentIcons';
 
@@ -72,6 +73,7 @@ export class CircuitLabController {
   private readonly solver = new CircuitSolver();
   private readonly scope: CircuitBenchOscilloscope;
   private readonly audio = new LabAudioEngine();
+  private readonly knowledgeModal: ComponentKnowledgeModal;
 
   private running = true;
   private voltageHeatmap = false;
@@ -185,6 +187,12 @@ export class CircuitLabController {
     );
 
     this.challengeStars = this.loadSavedStars();
+    this.knowledgeModal = new ComponentKnowledgeModal({
+      onAddToBench: (type) => {
+        this.engine.addComponent(type);
+        this.audio.playWireSnap();
+      },
+    });
 
     this.engine = new CircuitLabEngine(viewport, labelLayer, {
       onDocumentChanged: () => this.onDocumentChanged(),
@@ -224,6 +232,7 @@ export class CircuitLabController {
       this.hoverHintEl.classList.add('hidden');
       this.audio.setContinuityBeep(false);
       this.audio.setPiezoBuzzer(0, 2200);
+      this.knowledgeModal.close();
     }
   }
 
@@ -309,6 +318,7 @@ export class CircuitLabController {
         <button class="inst-pill" data-open-tool="gen"><i class="inst-led violet"></i>信号源</button>
         <button class="inst-pill" data-open-tool="diag">诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
         <button class="inst-pill" data-open-tool="manual">实验手册</button>
+        <button class="inst-pill" id="cl-btn-knowledge" title="查看 36 种电子元件实拍图、3D模型与原理知识卡片">📖 百科</button>
         <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
         </button>
@@ -561,9 +571,15 @@ export class CircuitLabController {
       tile.draggable = true;
       tile.title = `${def.name} (${def.enName}) — 拖动到工作台或点击放置`;
       tile.innerHTML = `
+        <button class="tile-kn-btn" type="button" title="查看 ${def.name} 交互知识卡片（实拍图/3D/原理/万用表检测）">ℹ</button>
         <div class="tile-svg">${getComponentSvgIcon(def.type)}</div>
         <div class="tile-name">${def.name}</div>
       `;
+
+      tile.querySelector('.tile-kn-btn')!.addEventListener('click', (e) => {
+        e.stopPropagation();
+        this.knowledgeModal.open(def.type as ComponentType);
+      });
 
       tile.addEventListener('dragstart', (e) => {
         e.dataTransfer?.setData('text/circuit-component', def.type);
@@ -1189,6 +1205,7 @@ export class CircuitLabController {
       <span class="qb-metric" id="cl-qb-metric">${rt?.statusText ?? '就绪'}</span>
       ${customControls ? `<div class="qb-controls">${customControls}</div>` : ''}
       <div class="qb-actions">
+        <button class="seg-btn" id="cl-qb-kn" title="打开该元件的交互式知识卡片（实拍/3D/符号/万用表检测）">📖 知识卡</button>
         ${canReplace ? `<button class="seg-btn qb-replace-btn" id="cl-qb-replace" title="用全新完好备件原地替换该元件（排故工单专用）">🔧 更换新件</button>` : ''}
         <button class="seg-btn" id="cl-qb-rot" title="旋转 90° (R)">↻</button>
         <button class="seg-btn danger" id="cl-qb-del" title="删除 (Del)">✕</button>
@@ -1257,6 +1274,9 @@ export class CircuitLabController {
       this.solver.reset();
       this.audio.playSwitchClick(true);
       this.renderQuickBar();
+    });
+    this.quickBarEl.querySelector('#cl-qb-kn')?.addEventListener('click', () => {
+      this.knowledgeModal.open(comp.type);
     });
     this.quickBarEl.querySelector('#cl-qb-rot')!.addEventListener('click', () => this.engine.rotateSelected());
     this.quickBarEl.querySelector('#cl-qb-del')!.addEventListener('click', () => this.engine.deleteSelected());
@@ -1635,6 +1655,13 @@ export class CircuitLabController {
     });
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-close-tool]').forEach((btn) => {
       btn.addEventListener('click', () => this.setOpenTool(null));
+    });
+
+    // Component Knowledge Encyclopedia Modal trigger
+    this.rootEl.querySelector('#cl-btn-knowledge')?.addEventListener('click', () => {
+      const selId = this.engine.getSelectedCompId();
+      const selComp = selId ? this.engine.getDocument().components.find((c) => c.id === selId) : null;
+      this.knowledgeModal.open(selComp?.type ?? 'resistor');
     });
 
     // Sound Mute Toggle
