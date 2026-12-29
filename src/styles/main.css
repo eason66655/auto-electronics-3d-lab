@@ -3996,3 +3996,61 @@ input[type='range']:disabled {
 .an-heat-row.heat-warm .an-heat-fill { background: #facc15; }
 .an-heat-row.heat-hot .an-heat-fill { background: #f97316; }
 .an-heat-row.heat-overlimit .an-heat-fill { background: #ef4444; }
+
+/* ================= STAGE 5: UPGRADED DSO CURSORS, TRIGGER, HISTORY & DMM FUSE ================= */
+.dmm-warn-strip {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.42);
+  color: #fde68a;
+  font-size: 10.8px;
+  line-height: 1.45;
+}
+.dmm-warn-strip.hidden { display: none; }
+.scope-auto-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 3px 8px;
+  font-size: 10.4px;
+  font-family: var(--font-mono);
+  color: #94a3b8;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(7, 13, 24, 0.72);
+}
+.scope-auto-grid b { color: #e2e8f0; }
+.scope-cursor-box {
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(244, 114, 182, 0.08);
+  border: 1px solid rgba(244, 114, 182, 0.3);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.scope-cursor-box.hidden { display: none; }
+.scope-cur-readout { font-family: var(--font-mono); font-size: 10.2px; color: #f9a8d4; font-weight: 700; }
+.scope-cur-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; font-size: 10px; color: #cbd5e1; }
+.scope-cur-sliders label { display: flex; align-items: center; gap: 4px; }
+.scope-cur-sliders input { width: 100%; }
+.scope-trig-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+.scope-trig-row input { flex: 1; min-width: 60px; }
+.trig-lbl { font-family: var(--font-mono); white-space: nowrap; }
+.trig-lbl b { color: #fb923c; }
+.scope-hist-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.scope-hist-bar.hidden { display: none; }
+.hist-lbl { font-size: 10px; color: #94a3b8; }

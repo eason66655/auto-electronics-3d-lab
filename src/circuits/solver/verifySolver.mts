@@ -8,7 +8,8 @@ import { ANALOG_EXPERIMENTS_CATALOG } from '../catalog/analogExperimentsCatalog.
 import { EXPERIMENT_ANSWERS, gradeExperimentWork } from '../catalog/experimentGrading.ts';
 import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog.ts';
 import { CircuitSolver } from './CircuitSolver.ts';
-import type { BenchPSUState, CircuitDocument, SignalGenState } from '../types.ts';
+import { computeScopeAutoStats } from '../ui/CircuitOscilloscope.ts';
+import type { BenchPSUState, CircuitDocument, ScopeSample, SignalGenState } from '../types.ts';
 
 function cloneDoc(doc: CircuitDocument): CircuitDocument {
   return JSON.parse(JSON.stringify(doc));
@@ -502,6 +503,65 @@ function runAllTests(): void {
     const nRep = inspectElectricalNode(nMid, d02, sp02);
     assert(Math.abs(nRep.voltageV - 6.0) < 0.02 && nRep.kclResidualMa < 0.02, `Node KCL failed: V=${nRep.voltageV}, res=${nRep.kclResidualMa}`);
     results.push(`PASS Stage 4 Analysis Engine: AC RC(${ac27.summaryGain!.gainMag.toFixed(3)}∠${ac27.summaryGain!.phaseDiffDeg.toFixed(1)}°), BJT Hybrid-π(${ac21.summaryGain!.gainMag.toFixed(1)}×), OpAmp Virtual-Short Guard & Node KCL(err=${nRep.kclResidualMa.toFixed(3)}mA)`);
+  }
+
+  // 19. Stage 5 Verification: DSO Auto-Measure (Freq, Period, Vpp, True RMS, Dual-CH Phase Δφ°) & 4-Waveform Signal Generator
+  {
+    const byId = (id: string) => ALL_EXPERIMENTS.find((e) => e.id === id)!;
+    // 19a. Run Exp 27 RC Low-Pass Filter at fc = 7.234Hz, feed real solver time-series into computeScopeAutoStats!
+    const d27 = cloneDoc(byId('exp_27_rc_filter').circuit);
+    const s27 = new CircuitSolver();
+    const samples: ScopeSample[] = [];
+    for (let k = 0; k < 1200; k++) {
+      const sp = s27.step(d27, 0.001, defaultPsu(), { enabled: true, waveform: 'sine', frequency: 7.234, amplitude: 5.0, dcOffset: 0, dutyCycle: 50 });
+      samples.push({
+        t: sp.time,
+        ch1: sp.components.get('rlp')!.pinVoltages['1'],
+        ch2: sp.components.get('rlp')!.pinVoltages['2'],
+      });
+    }
+    const stats = computeScopeAutoStats(samples, 0.7);
+    assert(stats.ch1Freq !== null && Math.abs(stats.ch1Freq - 7.234) < 0.25, `DSO Freq failed: ${stats.ch1Freq}`);
+    assert(stats.ch1Vpp !== null && Math.abs(stats.ch1Vpp - 10.0) < 0.15, `DSO Vpp failed: ${stats.ch1Vpp}`);
+    assert(stats.ch1Rms !== null && Math.abs(stats.ch1Rms - 5.0 / Math.SQRT2) < 0.15, `DSO RMS failed: ${stats.ch1Rms}`);
+    assert(stats.phaseDiffDeg !== null && Math.abs(stats.phaseDiffDeg - -45.0) < 3.5, `DSO Phase Δφ failed: ${stats.phaseDiffDeg}°`);
+
+    // 19b. Verify Signal Generator 4 waveforms (sine, square, triangle, pwm @ 25% duty)
+    const testDoc: CircuitDocument = {
+      version: 1,
+      name: 'SigGen4Wave',
+      breadboardEnabled: false,
+      components: [
+        { id: 'sg', type: 'sig_gen', label: 'SG', position: [0, 0, 0], rotationY: 0, params: {} },
+        { id: 'r', type: 'resistor', label: 'R', position: [1, 0, 0], rotationY: 0, params: { resistance: 1000 } },
+        { id: 'g', type: 'ground', label: 'GND', position: [0, 0, 1], rotationY: 0, params: {} },
+      ],
+      wires: [
+        { id: 'w1', from: { kind: 'pin', componentId: 'sg', pinId: 'out' }, to: { kind: 'pin', componentId: 'r', pinId: '1' }, color: '#f59e0b' },
+        { id: 'w2', from: { kind: 'pin', componentId: 'r', pinId: '2' }, to: { kind: 'pin', componentId: 'g', pinId: 'gnd' }, color: '#111827' },
+        { id: 'w3', from: { kind: 'pin', componentId: 'sg', pinId: 'gnd' }, to: { kind: 'pin', componentId: 'g', pinId: 'gnd' }, color: '#111827' },
+      ],
+    };
+    const pwmSolver = new CircuitSolver();
+    let highCount = 0;
+    const N = 200;
+    for (let k = 0; k < N; k++) {
+      const sp = pwmSolver.step(testDoc, 0.005, defaultPsu(), { enabled: true, waveform: 'pwm', frequency: 2, amplitude: 5, dcOffset: 0, dutyCycle: 25 });
+      if (sp.components.get('sg')!.pinVoltages.out > 2.5) highCount++;
+    }
+    const measuredDuty = (highCount / N) * 100;
+    assert(Math.abs(measuredDuty - 25) < 3.0, `SignalGen PWM 25% duty failed: got ${measuredDuty.toFixed(1)}%`);
+
+    const triSolver = new CircuitSolver();
+    let triMin = Infinity, triMax = -Infinity;
+    for (let k = 0; k < 100; k++) {
+      const sp = triSolver.step(testDoc, 0.005, defaultPsu(), { enabled: true, waveform: 'triangle', frequency: 2, amplitude: 4, dcOffset: 1, dutyCycle: 50 });
+      const v = sp.components.get('sg')!.pinVoltages.out;
+      triMin = Math.min(triMin, v);
+      triMax = Math.max(triMax, v);
+    }
+    assert(Math.abs(triMax - 5.0) < 0.25 && Math.abs(triMin - -3.0) < 0.25, `SignalGen triangle bounds failed: [${triMin.toFixed(2)}, ${triMax.toFixed(2)}]`);
+    results.push(`PASS Stage 5 Instruments: DSO(f=${stats.ch1Freq!.toFixed(2)}Hz, Vpp=${stats.ch1Vpp!.toFixed(2)}V, RMS=${stats.ch1Rms!.toFixed(2)}V, Δφ=${stats.phaseDiffDeg!.toFixed(1)}°) & SigGen(PWM=${measuredDuty.toFixed(0)}%, Tri=[${triMin.toFixed(1)},${triMax.toFixed(1)}]V)`);
   }
 
   console.log('\n=== CIRCUIT SOLVER PHYSICS VERIFICATION ===');

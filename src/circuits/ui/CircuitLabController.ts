@@ -50,7 +50,11 @@ import type {
   WireEndpoint,
 } from '../types';
 import { ComponentKnowledgeModal } from '../knowledge/ComponentKnowledgeModal';
-import { CircuitBenchOscilloscope } from './CircuitOscilloscope';
+import {
+  CircuitBenchOscilloscope,
+  type ScopeCursorConfig,
+  type ScopeTriggerConfig,
+} from './CircuitOscilloscope';
 import { getComponentSvgIcon } from './ComponentIcons';
 
 const STORAGE_KEY = 'autolab_3d_circuit_saved_v1';
@@ -123,6 +127,20 @@ export class CircuitLabController {
   // Track previous relay states & hazard state for real audio SFX triggers
   private readonly prevRelayStates = new Map<string, boolean>();
   private readonly dmmHistory: number[] = [];
+  private dmmFuseBlown = false;
+  private readonly scopeTrigger: ScopeTriggerConfig = {
+    enabled: true,
+    source: 'ch1',
+    levelV: 0.5,
+    slope: 'rising',
+  };
+  private readonly scopeCursor: ScopeCursorConfig = {
+    enabled: false,
+    t1Norm: 0.25,
+    t2Norm: 0.65,
+    v1Norm: 0.3,
+    v2Norm: 0.7,
+  };
 
   private readonly psu: BenchPSUState = {
     enabled: true,
@@ -374,10 +392,12 @@ export class CircuitLabController {
             <button class="tool-close-btn" data-close-tool="dmm">✕</button>
           </div>
           <div class="dmm-lcd">
-            <div class="dmm-top-bar"><span>AUTO RANGE</span><span>TRUE RMS</span></div>
+            <div class="dmm-top-bar"><span>AUTO RANGE</span><span id="cl-dmm-fuse-badge">FUSE 500mA OK</span></div>
             <div class="dmm-value" id="cl-dmm-readout">0.00 V</div>
             <div class="dmm-sub" id="cl-dmm-sub">挂载红 (+) / 黑 (-) 表笔实时测量</div>
           </div>
+          <div class="dmm-warn-strip hidden" id="cl-dmm-warn"></div>
+          <button class="action-btn danger hidden" id="cl-dmm-reset-fuse" style="width:100%">🔧 更换 500mA 内部保护保险丝</button>
           <div class="mini-seg cl-full-seg" id="cl-dmm-modes">
             <button class="seg-btn active" data-dmm-mode="dcv">DC V</button>
             <button class="seg-btn" data-dmm-mode="acv">AC V</button>
@@ -399,16 +419,29 @@ export class CircuitLabController {
             <span class="inst-title"><i class="inst-led cyan"></i>双通道示波器 <small>2CH DSO</small></span>
             <div class="dock-row">
               <button class="seg-btn active" id="cl-scope-run">RUN</button>
+              <button class="seg-btn" id="cl-scope-snap" title="保存当前波形至历史记录">📸 存历史</button>
+              <button class="seg-btn" id="cl-scope-cursor-btn" title="开启 T1/T2 时间与 V1/V2 电压游标">游标</button>
               <button class="tool-close-btn" data-close-tool="scope">✕</button>
             </div>
           </div>
           <div class="scope-bezel">
-            <canvas id="cl-scope-canvas" width="340" height="160"></canvas>
+            <canvas id="cl-scope-canvas" width="340" height="164"></canvas>
           </div>
           <div class="scope-stats" id="cl-scope-stats">CH1: 未接入 · CH2: 未接入</div>
+          <div class="scope-auto-grid" id="cl-scope-auto-grid"></div>
+          <div class="scope-cursor-box hidden" id="cl-scope-cursor-box">
+            <div class="scope-cur-readout" id="cl-scope-cur-readout">Δt = -- ms · 1/Δt = -- Hz · ΔV = -- V</div>
+            <div class="scope-cur-sliders">
+              <label>T1<input type="range" id="cl-cur-t1" min="0.05" max="0.95" step="0.01" value="0.25" /></label>
+              <label>T2<input type="range" id="cl-cur-t2" min="0.05" max="0.95" step="0.01" value="0.65" /></label>
+              <label>V1<input type="range" id="cl-cur-v1" min="0.06" max="0.94" step="0.01" value="0.30" /></label>
+              <label>V2<input type="range" id="cl-cur-v2" min="0.06" max="0.94" step="0.01" value="0.70" /></label>
+            </div>
+          </div>
           <div class="inst-grid-3">
             <label>时基
               <select id="cl-scope-tb">
+                <option value="2">2 ms/div</option>
                 <option value="5">5 ms/div</option>
                 <option value="20">20 ms/div</option>
                 <option value="50">50 ms/div</option>
@@ -419,6 +452,8 @@ export class CircuitLabController {
             </label>
             <label>CH1
               <select id="cl-scope-v1">
+                <option value="0.1">0.1 V/div</option>
+                <option value="0.5">0.5 V/div</option>
                 <option value="1">1 V/div</option>
                 <option value="2">2 V/div</option>
                 <option value="5" selected>5 V/div</option>
@@ -427,6 +462,8 @@ export class CircuitLabController {
             </label>
             <label>CH2
               <select id="cl-scope-v2">
+                <option value="0.1">0.1 V/div</option>
+                <option value="0.5">0.5 V/div</option>
                 <option value="1">1 V/div</option>
                 <option value="2">2 V/div</option>
                 <option value="5" selected>5 V/div</option>
@@ -434,11 +471,18 @@ export class CircuitLabController {
               </select>
             </label>
           </div>
+          <div class="scope-trig-row">
+            <button class="seg-btn active" id="cl-trig-on" title="开启/关闭边沿触发锁定">触发ON</button>
+            <button class="seg-btn" id="cl-trig-slope" title="切换上升沿/下降沿触发">↑上升</button>
+            <span class="trig-lbl">电平 <b id="cl-trig-lbl">0.5V</b></span>
+            <input type="range" id="cl-trig-lvl" min="-8" max="10" step="0.1" value="0.5" />
+          </div>
           <div class="inst-btn-row">
             <button class="action-btn probe-ch1" data-place-probe="scopeCh1"><i class="jack-dot ylw"></i>CH1 探针</button>
             <button class="action-btn probe-ch2" data-place-probe="scopeCh2"><i class="jack-dot cyn"></i>CH2 探针</button>
             <button class="action-btn" id="cl-scope-clear">清屏</button>
           </div>
+          <div class="scope-hist-bar hidden" id="cl-scope-hist"></div>
         </section>
 
         <!-- 3. Adjustable DC PSU -->
@@ -1522,8 +1566,8 @@ export class CircuitLabController {
     this.psu.actualCurrent = snap.psuActualCurrent;
     this.psu.inCurrentLimit = snap.psuInCC;
 
-    if (this.scopeCfg.running && this.openTool === 'scope') {
-      this.scope.render(this.scopeCfg);
+    if (this.openTool === 'scope') {
+      this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
     }
 
     // Live audio triggers: Relay mechanical clack, Piezo Buzzer tone, Overcurrent spark pop!
@@ -1639,29 +1683,99 @@ export class CircuitLabController {
 
     const winSec = (this.scopeCfg.timebaseMsPerDiv * 10) / 1000;
     const stats = this.scope.getStats(winSec);
+    const fmtFreq = (f: number | null) => (f ? `${f.toFixed(1)}Hz` : '--');
+    const fmtT = (ms: number | null) => (ms ? `${ms.toFixed(1)}ms` : '--');
     const s1 =
       stats.ch1Avg !== null
-        ? `CH1 Vpp:${stats.ch1Vpp!.toFixed(2)}V${stats.ch1Freq ? ` ${stats.ch1Freq.toFixed(1)}Hz` : ''}`
+        ? `CH1 Vpp:${stats.ch1Vpp!.toFixed(2)}V · RMS:${stats.ch1Rms!.toFixed(2)}V`
         : 'CH1: 未接入';
     const s2 =
       stats.ch2Avg !== null
-        ? `CH2 Vpp:${stats.ch2Vpp!.toFixed(2)}V`
+        ? `CH2 Vpp:${stats.ch2Vpp!.toFixed(2)}V · RMS:${stats.ch2Rms!.toFixed(2)}V`
         : 'CH2: 未接入';
     this.scopeStatsEl.textContent = `${s1}  |  ${s2}`;
 
+    const autoGrid = this.rootEl.querySelector<HTMLElement>('#cl-scope-auto-grid');
+    if (autoGrid) {
+      const phTxt = stats.phaseDiffDeg !== null ? `${stats.phaseDiffDeg >= 0 ? '+' : ''}${stats.phaseDiffDeg.toFixed(1)}°` : '--';
+      autoGrid.innerHTML = `
+        <span>f1: <b>${fmtFreq(stats.ch1Freq)}</b></span>
+        <span>T1: <b>${fmtT(stats.ch1PeriodMs)}</b></span>
+        <span>f2: <b>${fmtFreq(stats.ch2Freq)}</b></span>
+        <span>相位差 Δφ: <b>${phTxt}</b></span>
+      `;
+    }
+    if (this.scopeCursor.enabled) {
+      const cur = this.scope.getCursorReadout(this.scopeCfg, this.scopeCursor);
+      const curEl = this.rootEl.querySelector<HTMLElement>('#cl-scope-cur-readout');
+      if (curEl) {
+        curEl.textContent = `Δt=${cur.dtMs.toFixed(1)}ms (1/Δt=${cur.invDtHz.toFixed(1)}Hz) · ΔV1=${cur.dvCh1.toFixed(2)}V / ΔV2=${cur.dvCh2.toFixed(2)}V`;
+      }
+    }
+
     this.dmmBeepEl.classList.add('hidden');
+    const warnEl = this.rootEl.querySelector<HTMLElement>('#cl-dmm-warn');
+    const fuseBadgeEl = this.rootEl.querySelector<HTMLElement>('#cl-dmm-fuse-badge');
+    const resetFuseBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-dmm-reset-fuse');
+    const setDmmWarn = (msg: string | null) => {
+      if (!warnEl) return;
+      warnEl.classList.toggle('hidden', !msg);
+      warnEl.textContent = msg ?? '';
+    };
+    if (fuseBadgeEl) {
+      fuseBadgeEl.textContent = this.dmmFuseBlown ? '🔴 FUSE BLOWN' : 'FUSE 500mA OK';
+      fuseBadgeEl.style.color = this.dmmFuseBlown ? '#fb7185' : '';
+    }
+    resetFuseBtn?.classList.toggle('hidden', !this.dmmFuseBlown);
+
     let beepOn = false;
 
     if (this.dmm.mode === 'dca') {
+      if (this.dmmFuseBlown) {
+        this.dmmReadoutEl.textContent = 'FUSE !';
+        this.dmmSubEl.textContent = '500mA 内部陶瓷保险丝已熔断保护，请更换后再测电流';
+        setDmmWarn('🔴 仪表过流保护触发：电流挡超 500mA 或误并联跨接电源！电流表必须【串联】入支路。');
+        this.audio.setContinuityBeep(false);
+        return;
+      }
+      // Detect dangerous parallel ammeter misconnection across live voltage > 1.5V!
+      if (this.dmm.redProbe && this.dmm.blackProbe) {
+        const vAcross = Math.abs(
+          (this.sampleEndpointVoltage(snap, this.dmm.redProbe) ?? 0) -
+          (this.sampleEndpointVoltage(snap, this.dmm.blackProbe) ?? 0)
+        );
+        if (vAcross > 1.5) {
+          this.dmmFuseBlown = true;
+          this.audio.playSparkPop();
+          this.dmmReadoutEl.textContent = 'FUSE !';
+          this.dmmSubEl.textContent = `错误并联带电节点 (${vAcross.toFixed(1)}V) → 500mA 保险丝瞬间熔断！`;
+          setDmmWarn('🔴 禁止用电流挡 (DC A) 并联跨接电压源或带电两点！表内低阻分流器导致短路并熔断 500mA 保险丝。');
+          resetFuseBtn?.classList.remove('hidden');
+          this.audio.setContinuityBeep(false);
+          return;
+        }
+      }
       const targetCompId = this.dmm.redProbe?.componentId ?? this.engine.getSelectedCompId();
       const rt = targetCompId ? snap.components.get(targetCompId) : undefined;
       if (!rt) {
         this.dmmReadoutEl.textContent = '--- mA';
-        this.dmmSubEl.textContent = '挂载红表笔或点击元件测支路电流';
+        this.dmmSubEl.textContent = '挂载红表笔或点击元件测支路电流 (上限 500mA)';
+        setDmmWarn(null);
       } else {
         const a = rt.current;
-        this.dmmReadoutEl.textContent = Math.abs(a) >= 1 ? `${a.toFixed(3)} A` : `${(a * 1000).toFixed(2)} mA`;
+        if (Math.abs(a) > 0.55) {
+          this.dmmFuseBlown = true;
+          this.audio.playSparkPop();
+          this.dmmReadoutEl.textContent = 'FUSE !';
+          this.dmmSubEl.textContent = `支路电流 ${(Math.abs(a) * 1000).toFixed(0)}mA 超过 500mA 量程上限，保险丝已熔断保护！`;
+          setDmmWarn('🔴 过流熔断：所测电流超出 500mA 档位保护熔丝，请先减小电流或更换保险丝。');
+          resetFuseBtn?.classList.remove('hidden');
+          this.audio.setContinuityBeep(false);
+          return;
+        }
+        this.dmmReadoutEl.textContent = `${(a * 1000).toFixed(2)} mA`;
         this.dmmSubEl.textContent = `支路电流 (${targetCompId})`;
+        setDmmWarn(Math.abs(a) > 0.4 ? '⚠️ 接近 500mA 保险丝熔断上限，请注意过流保护！' : null);
       }
       this.audio.setContinuityBeep(false);
       return;
@@ -1670,34 +1784,52 @@ export class CircuitLabController {
     if (!this.dmm.redProbe || !this.dmm.blackProbe) {
       this.dmmReadoutEl.textContent = 'OL / --';
       this.dmmSubEl.textContent = '请同时挂载红(+)与黑(-)表笔';
+      setDmmWarn(null);
       this.audio.setContinuityBeep(false);
       return;
+    }
+
+    // Compute live DC mean & AC RMS across probes for intelligent wrong-range detection!
+    let histMean = 0;
+    let histAcRms = 0;
+    if (this.dmmHistory.length >= 6) {
+      histMean = this.dmmHistory.reduce((a, b) => a + b, 0) / this.dmmHistory.length;
+      histAcRms = Math.sqrt(
+        this.dmmHistory.reduce((acc, v) => acc + (v - histMean) * (v - histMean), 0) / this.dmmHistory.length
+      );
     }
 
     if (this.dmm.mode === 'dcv') {
       const diff = (this.sampleEndpointVoltage(snap, this.dmm.redProbe) ?? 0) - (this.sampleEndpointVoltage(snap, this.dmm.blackProbe) ?? 0);
       this.dmmReadoutEl.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(3)} V`;
       this.dmmSubEl.textContent = '直流电压 V(+) - V(-)';
-    } else if (this.dmm.mode === 'acv') {
-      if (this.dmmHistory.length < 4) {
-        this.dmmReadoutEl.textContent = '0.000 Vrms';
+      if (Math.abs(histMean) < 0.35 && histAcRms > 0.6) {
+        setDmmWarn(`💡 挡位提示：检测到纯交流波形 (AC≈${histAcRms.toFixed(2)}Vrms)，建议切换至【AC V 交流挡】测量有效值！`);
       } else {
-        const mean = this.dmmHistory.reduce((a, b) => a + b, 0) / this.dmmHistory.length;
-        const rms = Math.sqrt(this.dmmHistory.reduce((acc, v) => acc + (v - mean) * (v - mean), 0) / this.dmmHistory.length);
-        this.dmmReadoutEl.textContent = `${rms.toFixed(3)} Vrms`;
+        setDmmWarn(null);
       }
+    } else if (this.dmm.mode === 'acv') {
+      this.dmmReadoutEl.textContent = `${histAcRms.toFixed(3)} Vrms`;
       this.dmmSubEl.textContent = '交流有效值 (True RMS)';
+      if (Math.abs(histMean) > 1.0 && histAcRms < 0.05) {
+        setDmmWarn(`💡 挡位提示：检测到平稳直流电位 (${histMean.toFixed(2)}V DC)，请切回【DC V 直流挡】读数！`);
+      } else {
+        setDmmWarn(null);
+      }
     } else {
       const { liveWarning, ohms } = this.measurePassiveResistance(this.dmm.redProbe, this.dmm.blackProbe);
       if (liveWarning) {
         this.dmmReadoutEl.textContent = 'LIVE !';
-        this.dmmSubEl.textContent = '检测到带电电位，请关闭电源测阻';
+        this.dmmSubEl.textContent = '检测到带电电位，已启动输入保护';
+        setDmmWarn('⚠️ 挡位错误警告：严禁在通电状态下使用 Ω 电阻/通断挡！请先暂停或断开电源开关后再测电阻。');
       } else if (!Number.isFinite(ohms) || ohms > 9.9e6) {
         this.dmmReadoutEl.textContent = 'OL (开路)';
         this.dmmSubEl.textContent = this.dmm.mode === 'continuity' ? '未导通' : '等效电阻 > 10 MΩ';
+        setDmmWarn(null);
       } else {
         const fmt = ohms >= 1e6 ? `${(ohms / 1e6).toFixed(2)} MΩ` : ohms >= 1e3 ? `${(ohms / 1e3).toFixed(2)} kΩ` : `${ohms.toFixed(1)} Ω`;
         this.dmmReadoutEl.textContent = fmt;
+        setDmmWarn(null);
         if (this.dmm.mode === 'continuity' && ohms < 50) {
           this.dmmBeepEl.classList.remove('hidden');
           this.dmmSubEl.textContent = '低阻导通 (< 50 Ω)';
@@ -1871,6 +2003,44 @@ export class CircuitLabController {
     });
   }
 
+  private renderScopeHistoryBar(): void {
+    const bar = this.rootEl.querySelector<HTMLElement>('#cl-scope-hist');
+    if (!bar) return;
+    const list = this.scope.getHistory();
+    bar.classList.toggle('hidden', list.length === 0);
+    if (list.length === 0) return;
+    const activeId = this.scope.getActiveHistoryId();
+    bar.innerHTML = `
+      <span class="hist-lbl">波形历史:</span>
+      <button class="seg-btn ${activeId === null ? 'active' : ''}" data-hist-id="live">实时</button>
+      ${list
+        .map(
+          (h) =>
+            `<button class="seg-btn ${activeId === h.id ? 'active' : ''}" data-hist-id="${h.id}" title="捕获于 ${h.capturedAtLabel}">#${h.id} ${h.capturedAtLabel.slice(3)}</button>`
+        )
+        .join('')}
+    `;
+    bar.querySelectorAll<HTMLButtonElement>('[data-hist-id]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const raw = b.dataset.histId!;
+        if (raw === 'live') {
+          this.scope.viewHistorySnapshot(null);
+          this.scopeCfg.running = true;
+        } else {
+          this.scope.viewHistorySnapshot(Number(raw));
+          this.scopeCfg.running = false;
+        }
+        const runBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-run');
+        if (runBtn) {
+          runBtn.classList.toggle('active', this.scopeCfg.running);
+          runBtn.textContent = this.scopeCfg.running ? 'RUN' : 'HOLD';
+        }
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+        this.renderScopeHistoryBar();
+      });
+    });
+  }
+
   private setDmmMode(mode: MultimeterMode): void {
     this.dmm.mode = mode;
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-mode]').forEach((b) => {
@@ -2031,12 +2201,62 @@ export class CircuitLabController {
       });
     });
 
+    this.rootEl.querySelector('#cl-dmm-reset-fuse')?.addEventListener('click', () => {
+      this.dmmFuseBlown = false;
+      this.audio.playSwitchClick(true);
+      if (this.lastSnap) this.refreshInstrumentReadouts(this.lastSnap);
+    });
+
     const scopeRunBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-run')!;
     scopeRunBtn.addEventListener('click', () => {
       this.scopeCfg.running = !this.scopeCfg.running;
+      if (this.scopeCfg.running) this.scope.viewHistorySnapshot(null);
       scopeRunBtn.classList.toggle('active', this.scopeCfg.running);
-      scopeRunBtn.textContent = this.scopeCfg.running ? 'RUN' : 'STOP';
+      scopeRunBtn.textContent = this.scopeCfg.running ? 'RUN' : 'HOLD';
+      this.renderScopeHistoryBar();
     });
+    this.rootEl.querySelector('#cl-scope-snap')?.addEventListener('click', () => {
+      this.scope.captureHistory(this.scopeCfg);
+      this.audio.playSwitchClick(true);
+      this.renderScopeHistoryBar();
+    });
+    const curBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-cursor-btn');
+    const curBox = this.rootEl.querySelector<HTMLElement>('#cl-scope-cursor-box');
+    curBtn?.addEventListener('click', () => {
+      this.scopeCursor.enabled = !this.scopeCursor.enabled;
+      curBtn.classList.toggle('active', this.scopeCursor.enabled);
+      curBox?.classList.toggle('hidden', !this.scopeCursor.enabled);
+      this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+    });
+    const bindCur = (id: string, key: 't1Norm' | 't2Norm' | 'v1Norm' | 'v2Norm') => {
+      this.rootEl.querySelector<HTMLInputElement>(id)?.addEventListener('input', (e) => {
+        this.scopeCursor[key] = Number((e.target as HTMLInputElement).value);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      });
+    };
+    bindCur('#cl-cur-t1', 't1Norm');
+    bindCur('#cl-cur-t2', 't2Norm');
+    bindCur('#cl-cur-v1', 'v1Norm');
+    bindCur('#cl-cur-v2', 'v2Norm');
+
+    const trigOnBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-trig-on');
+    trigOnBtn?.addEventListener('click', () => {
+      this.scopeTrigger.enabled = !this.scopeTrigger.enabled;
+      trigOnBtn.classList.toggle('active', this.scopeTrigger.enabled);
+      trigOnBtn.textContent = this.scopeTrigger.enabled ? '触发ON' : '自由滚';
+    });
+    const trigSlopeBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-trig-slope');
+    trigSlopeBtn?.addEventListener('click', () => {
+      this.scopeTrigger.slope = this.scopeTrigger.slope === 'rising' ? 'falling' : 'rising';
+      trigSlopeBtn.textContent = this.scopeTrigger.slope === 'rising' ? '↑上升' : '↓下降';
+    });
+    this.rootEl.querySelector<HTMLInputElement>('#cl-trig-lvl')?.addEventListener('input', (e) => {
+      this.scopeTrigger.levelV = Number((e.target as HTMLInputElement).value);
+      const lbl = this.rootEl.querySelector('#cl-trig-lbl');
+      if (lbl) lbl.textContent = `${this.scopeTrigger.levelV.toFixed(1)}V`;
+      this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+    });
+
     this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-tb')!.addEventListener('change', (e) => {
       this.scopeCfg.timebaseMsPerDiv = Number((e.target as HTMLSelectElement).value);
     });
@@ -2046,7 +2266,10 @@ export class CircuitLabController {
     this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v2')!.addEventListener('change', (e) => {
       this.scopeCfg.ch2VPerDiv = Number((e.target as HTMLSelectElement).value);
     });
-    this.rootEl.querySelector('#cl-scope-clear')!.addEventListener('click', () => this.scope.clear());
+    this.rootEl.querySelector('#cl-scope-clear')!.addEventListener('click', () => {
+      this.scope.clear();
+      this.renderScopeHistoryBar();
+    });
 
     this.rootEl.querySelector('#cl-psu-power')!.addEventListener('click', () => {
       this.psu.enabled = !this.psu.enabled;

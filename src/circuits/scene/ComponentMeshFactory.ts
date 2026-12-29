@@ -1769,7 +1769,10 @@ export function buildComponentVisual(
       h.badgeEl.style.display = visible ? '' : 'none';
       h.badgeEl.classList.toggle('hot', isHot);
       h.mat.color.setHex(isHot ? 0x22c55e : 0x38bdf8);
-      h.ring.scale.setScalar(isHot ? 1.38 : 1.0);
+      h.ring.scale.setScalar(isHot ? 1.55 : 1.08);
+      // Pin hover magnification effect (Stage 5/7) on actual 3D metal pin mesh!
+      const pm = pinMeshes.get(pid);
+      if (pm) pm.scale.setScalar(isHot ? 1.42 : 1.0);
     }
   };
 
