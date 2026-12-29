@@ -139,6 +139,10 @@ export class CanLabController {
   public setActive(active: boolean): void {
     this.rootEl.classList.toggle('hidden', !active);
     this.engine.setActive(active);
+    if (!active) {
+      this.engine.setPendingProbeSlot(null);
+      this.rootEl.querySelector('#cn-hover-hint')?.classList.add('hidden');
+    }
   }
 
   private buildMarkup(): string {

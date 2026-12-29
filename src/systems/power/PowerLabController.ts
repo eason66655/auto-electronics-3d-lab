@@ -155,6 +155,10 @@ export class PowerLabController {
   public setActive(active: boolean): void {
     this.rootEl.classList.toggle('hidden', !active);
     this.engine.setActive(active);
+    if (!active) {
+      this.engine.setPendingProbeSlot(null);
+      this.rootEl.querySelector('#pw-hover-hint')?.classList.add('hidden');
+    }
   }
 
   private buildMarkup(): string {

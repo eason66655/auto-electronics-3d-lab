@@ -218,6 +218,10 @@ export class CircuitLabController {
     this.rootEl.classList.toggle('hidden', !active);
     this.engine.setActive(active);
     if (!active) {
+      this.engine.cancelWiring();
+      this.engine.setPendingProbeSlot(null);
+      this.probeBannerEl.classList.add('hidden');
+      this.hoverHintEl.classList.add('hidden');
       this.audio.setContinuityBeep(false);
       this.audio.setPiezoBuzzer(0, 2200);
     }

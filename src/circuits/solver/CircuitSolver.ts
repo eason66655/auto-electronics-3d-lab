@@ -350,6 +350,15 @@ export class CircuitSolver {
       }
     }
 
+    // Guard against any non-finite numerical divergence from singular user topologies
+    for (let i = 0; i < V.length; i++) {
+      if (!Number.isFinite(V[i])) {
+        V[i] = 0;
+        converged = false;
+      }
+    }
+    V[0] = 0;
+
     // Store warm-start voltages
     this.mem.prevNodeV = new Float64Array(V);
 
@@ -857,7 +866,9 @@ export class CircuitSolver {
         if (gt === 'AND') yHi = aHi && bHi;
         else if (gt === 'OR') yHi = aHi || bHi;
         else if (gt === 'NAND') yHi = !(aHi && bHi);
+        else if (gt === 'NOR') yHi = !(aHi || bHi);
         else if (gt === 'XOR') yHi = aHi !== bHi;
+        else if (gt === 'NOT') yHi = !aHi;
 
         const vOut = yHi ? vcc - 0.1 : gnd + 0.05;
         this.stampThevenin(A, bVec, n, pins.y, pins.gnd, vOut - gnd, 35);
@@ -1009,6 +1020,7 @@ export class CircuitSolver {
         current = on && comp.hiddenFault !== 'open' ? voltageDrop / rSw : 0;
         pinCurrents['1'] = current;
         pinCurrents['2'] = -current;
+        power = Math.abs(voltageDrop * current);
         statusText = on ? `闭合 (${(current * 1000).toFixed(1)} mA)` : '断开';
         break;
       }
@@ -1032,6 +1044,7 @@ export class CircuitSolver {
         const blown = Boolean(this.mem.fuseBlown.get(comp.id));
         pinCurrents['1'] = current;
         pinCurrents['2'] = -current;
+        power = Math.abs(voltageDrop * current);
         result.fuseBlown = blown;
         statusText = blown ? `已熔断 (> ${rating}A)` : `${(Math.abs(current) * 1000).toFixed(1)} mA / ${rating}A`;
         break;
@@ -1180,8 +1193,13 @@ export class CircuitSolver {
         pinCurrents['30'] = iNo + iNc;
         pinCurrents['87'] = -iNo;
         pinCurrents['87a'] = -iNc;
-        current = Math.abs(iNo) > Math.abs(iCoil) ? iNo : iCoil;
+        const iContact = energized ? iNo : iNc;
+        current = Math.abs(iContact) > Math.abs(iCoil) ? iContact : iCoil;
         voltageDrop = vCoil;
+        power =
+          Math.abs((pinVoltages['85'] - pinVoltages['86']) * iCoil) +
+          Math.abs((pinVoltages['30'] - pinVoltages['87']) * iNo) +
+          Math.abs((pinVoltages['30'] - pinVoltages['87a']) * iNc);
         result.relayEnergized = energized;
         statusText = energized ? `吸合 (30→87 导通)` : `释放 (30→87a 常闭)`;
         break;
@@ -1260,6 +1278,11 @@ export class CircuitSolver {
         pinCurrents.neg = d3 + d4;
         current = d1 + d2;
         voltageDrop = pinVoltages.pos - pinVoltages.neg;
+        power =
+          Math.abs((pinVoltages.ac1 - pinVoltages.pos) * d1) +
+          Math.abs((pinVoltages.ac2 - pinVoltages.pos) * d2) +
+          Math.abs((pinVoltages.neg - pinVoltages.ac1) * d3) +
+          Math.abs((pinVoltages.neg - pinVoltages.ac2) * d4);
         statusText = `整流输出 ${voltageDrop.toFixed(2)}V · ${(current * 1000).toFixed(1)} mA`;
         break;
       }
@@ -1343,26 +1366,72 @@ export class CircuitSolver {
       }
 
       case 'lm358': {
-        voltageDrop = pinVoltages.out - pinVoltages.gnd;
-        statusText = `OUT=${pinVoltages.out.toFixed(2)}V (IN+=${pinVoltages.in_p.toFixed(2)}V)`;
+        const vcc = pinVoltages.vcc;
+        const gnd = pinVoltages.gnd;
+        const vRailSpan = vcc - gnd;
+        voltageDrop = pinVoltages.out - gnd;
+        if (vRailSpan >= 1.5) {
+          const vMin = gnd + 0.05;
+          const vMax = vcc - 1.15;
+          const vMid = 0.5 * (vMin + vMax);
+          const vDiff = pinVoltages.in_p - pinVoltages.in_n;
+          const vLinear = vMid + 12000 * vDiff;
+          const vTarget = Math.max(vMin, Math.min(vMax, vLinear));
+          const iOut = (vTarget - pinVoltages.out) / 35;
+          const iQ = vRailSpan / 12000;
+          const iIn = (pinVoltages.in_p - pinVoltages.in_n) * 1e-7;
+          pinCurrents.in_p = iIn;
+          pinCurrents.in_n = -iIn;
+          pinCurrents.out = -iOut;
+          pinCurrents.vcc = iQ + Math.max(0, iOut);
+          pinCurrents.gnd = -(iQ + Math.max(0, -iOut));
+          current = iOut;
+          const vDropStage = iOut >= 0 ? Math.max(0, vcc - pinVoltages.out) : Math.max(0, pinVoltages.out - gnd);
+          power = Math.abs(vRailSpan * iQ) + Math.abs(vDropStage * iOut);
+          const satTag =
+            pinVoltages.out >= vMax - 0.12 && vLinear > vMax
+              ? '正饱和'
+              : pinVoltages.out <= vMin + 0.12 && vLinear < vMin
+                ? '负饱和'
+                : '线性';
+          statusText = `OUT=${pinVoltages.out.toFixed(2)}V (${satTag} · Iout=${(iOut * 1000).toFixed(1)}mA)`;
+        } else {
+          statusText = `未供电 (VCC-GND=${vRailSpan.toFixed(1)}V)`;
+        }
         break;
       }
 
       case 'comparator': {
+        const vcc = pinVoltages.vcc;
+        const gnd = pinVoltages.gnd;
+        const vSpan = vcc - gnd;
         const hyst = Number(p.hysteresisMv ?? 20) * 1e-3;
         const prev = Boolean(this.mem.compHigh.get(comp.id));
         const diff = pinVoltages.in_p - pinVoltages.in_n;
         const hi = prev ? diff > -hyst : diff > hyst;
         this.mem.compHigh.set(comp.id, hi);
-        voltageDrop = pinVoltages.out - pinVoltages.gnd;
-        statusText = hi ? `输出高 (${pinVoltages.out.toFixed(2)}V)` : `输出低 (${pinVoltages.out.toFixed(2)}V)`;
+        voltageDrop = pinVoltages.out - gnd;
+        if (vSpan >= 1.5) {
+          const vIdeal = hi ? vcc - 0.15 : gnd + 0.08;
+          const iOut = (vIdeal - pinVoltages.out) / 25;
+          const iQ = vSpan / 15000;
+          pinCurrents.out = -iOut;
+          pinCurrents.vcc = iQ + Math.max(0, iOut);
+          pinCurrents.gnd = -(iQ + Math.max(0, -iOut));
+          current = iOut;
+          power = Math.abs(vSpan * iQ) + Math.abs((vIdeal - pinVoltages.out) * iOut);
+          statusText = hi ? `输出高 (${pinVoltages.out.toFixed(2)}V · ${(iOut * 1000).toFixed(1)}mA)` : `输出低 (${pinVoltages.out.toFixed(2)}V)`;
+        } else {
+          statusText = '未供电';
+        }
         break;
       }
 
       case 'ne555': {
         const vcc = pinVoltages.vcc;
         const gnd = pinVoltages.gnd;
-        if (vcc - gnd >= 2.5) {
+        const vSpan = vcc - gnd;
+        if (vSpan >= 2.5) {
           const vCtrl = pinVoltages.ctrl;
           const vLowTh = gnd + (vCtrl - gnd) * 0.5;
           let qHigh = this.mem.ne555High.get(comp.id) ?? true;
@@ -1378,9 +1447,15 @@ export class CircuitSolver {
           result.ne555OutHigh = qHigh;
           const vIdealOut = qHigh ? vcc - 1.1 : gnd + 0.12;
           const iOut = (vIdealOut - pinVoltages.out) / 28;
+          const iDiv = (vcc - pinVoltages.ctrl) / 5000;
+          const iDisch = qHigh ? 0 : (pinVoltages.disch - gnd) / 12;
           pinCurrents.out = -iOut;
+          pinCurrents.disch = iDisch;
+          pinCurrents.vcc = iDiv + Math.max(0, iOut);
+          pinCurrents.gnd = -(iDiv + iDisch + Math.max(0, -iOut));
           current = iOut;
           voltageDrop = pinVoltages.out - gnd;
+          power = Math.abs(vSpan * iDiv) + Math.abs((vIdealOut - pinVoltages.out) * iOut) + Math.abs((pinVoltages.disch - gnd) * iDisch);
           statusText = qHigh ? `OUT=高 (${voltageDrop.toFixed(1)}V · 充电)` : `OUT=低 (${voltageDrop.toFixed(1)}V · 放电)`;
         } else {
           statusText = '未供电 (需接 Pin 8 VCC / Pin 1 GND)';
@@ -1389,8 +1464,34 @@ export class CircuitSolver {
       }
 
       case 'logic_gate': {
-        voltageDrop = pinVoltages.y - pinVoltages.gnd;
-        statusText = `${String(p.gateType ?? 'AND')} → Y=${voltageDrop.toFixed(2)}V`;
+        const vcc = pinVoltages.vcc;
+        const gnd = pinVoltages.gnd;
+        const vSpan = vcc - gnd;
+        const gt = String(p.gateType ?? 'AND');
+        voltageDrop = pinVoltages.y - gnd;
+        if (vSpan >= 1.5) {
+          const thresh = gnd + 0.5 * vSpan;
+          const aHi = pinVoltages.a > thresh;
+          const bHi = pinVoltages.b > thresh;
+          let yHi = false;
+          if (gt === 'AND') yHi = aHi && bHi;
+          else if (gt === 'OR') yHi = aHi || bHi;
+          else if (gt === 'NAND') yHi = !(aHi && bHi);
+          else if (gt === 'NOR') yHi = !(aHi || bHi);
+          else if (gt === 'XOR') yHi = aHi !== bHi;
+          else if (gt === 'NOT') yHi = !aHi;
+          const vIdeal = yHi ? vcc - 0.1 : gnd + 0.05;
+          const iOut = (vIdeal - pinVoltages.y) / 35;
+          const iQ = vSpan / 20000;
+          pinCurrents.y = -iOut;
+          pinCurrents.vcc = iQ + Math.max(0, iOut);
+          pinCurrents.gnd = -(iQ + Math.max(0, -iOut));
+          current = iOut;
+          power = Math.abs(vSpan * iQ) + Math.abs((vIdeal - pinVoltages.y) * iOut);
+          statusText = `${gt} → Y=${yHi ? '1 (高)' : '0 (低)'} ${pinVoltages.y.toFixed(2)}V`;
+        } else {
+          statusText = `${gt} · 未供电`;
+        }
         break;
       }
 
@@ -1399,10 +1500,13 @@ export class CircuitSolver {
         const vIn = pinVoltages.in - pinVoltages.gnd;
         const vReg = vIn <= 0.6 ? 0 : Math.min(Number(p.vOut ?? 5.0), Math.max(0, vIn - Number(p.dropout ?? 1.8)));
         const iOut = (vReg - voltageDrop) / 0.4;
+        const iQ = Math.max(0, vIn) / 2500;
         pinCurrents.out = -iOut;
-        pinCurrents.in = iOut;
+        pinCurrents.in = iOut + iQ;
+        pinCurrents.gnd = -iQ;
         current = iOut;
-        statusText = `Vin=${vIn.toFixed(1)}V → Vout=${voltageDrop.toFixed(2)}V`;
+        power = Math.abs((vIn - voltageDrop) * Math.max(0, iOut)) + Math.abs(vIn * iQ);
+        statusText = `Vin=${vIn.toFixed(1)}V → Vout=${voltageDrop.toFixed(2)}V (${(iOut * 1000).toFixed(1)}mA)`;
         break;
       }
 
@@ -1412,16 +1516,38 @@ export class CircuitSolver {
         voltageDrop = pinVoltages.pwm - pinVoltages.gnd;
         const high = Boolean(p.pwmEnabled ?? true) && ((this.simTime * freq) % 1) < duty / 100;
         const iPwm = ((high ? 5.0 : 0.05) - voltageDrop) / 18;
+        const iVcc = (5.0 - (pinVoltages.vcc - pinVoltages.gnd)) / 0.5;
         pinCurrents.pwm = -iPwm;
+        pinCurrents.vcc = -iVcc;
+        pinCurrents.gnd = iPwm + iVcc;
         current = iPwm;
+        power = Math.abs(voltageDrop * iPwm) + 0.08;
         statusText = `PWM ${duty}%@${freq}Hz · ADC=${pinVoltages.adc.toFixed(2)}V`;
         break;
       }
 
       case 'can_transceiver': {
+        const vcc = pinVoltages.vcc;
+        const gnd = pinVoltages.gnd;
+        const vSpan = vcc - gnd;
         const diff = pinVoltages.canh - pinVoltages.canl;
         voltageDrop = diff;
-        statusText = diff > 0.9 ? `显性态 (ΔV=${diff.toFixed(2)}V)` : `隐性态 (ΔV=${diff.toFixed(2)}V)`;
+        if (vSpan >= 3.0) {
+          const dominant = pinVoltages.txd - gnd < 1.8;
+          const rBus = dominant ? 25 : 2500;
+          const iH = ((dominant ? 3.5 : 2.5) + gnd - pinVoltages.canh) / rBus;
+          const iL = ((dominant ? 1.5 : 2.5) + gnd - pinVoltages.canl) / rBus;
+          const iQ = vSpan / 500;
+          pinCurrents.canh = -iH;
+          pinCurrents.canl = -iL;
+          pinCurrents.vcc = iQ + Math.max(0, iH);
+          pinCurrents.gnd = -(iQ + Math.max(0, -iL));
+          current = iH;
+          power = Math.abs(vSpan * iQ) + Math.abs(diff * iH);
+          statusText = diff > 0.9 ? `显性态 (ΔV=${diff.toFixed(2)}V)` : `隐性态 (ΔV=${diff.toFixed(2)}V)`;
+        } else {
+          statusText = '未供电 (需 5V)';
+        }
         break;
       }
     }

@@ -177,18 +177,38 @@ function runAllTests(): void {
     results.push(`PASS Exp10 NE555 Oscillator: Self-oscillating cleanly (${transitions} state flips in 0.8s)`);
   }
 
-  // 10. Exp 12: NTC Coolant Sensor + Alarm Comparator
+  // 10. Exp 12: NTC Coolant Sensor + Alarm Comparator (Exact Steinhart-Hart 80.9°C threshold, 82.1°C trip / 79.6°C release)
   {
     const solver = new CircuitSolver();
     const doc = cloneDoc(EXPERIMENTS_CATALOG[11].circuit);
-    const snapCold = solver.step(doc, 0.002, defaultPsu(), defaultGen());
-    const iCold = snapCold.components.get('led1')!.current * 1000;
-    doc.components.find((c) => c.id === 'ntc1')!.params.temperatureC = 95;
-    solver.step(doc, 0.002, defaultPsu(), defaultGen());
-    const snapHot = solver.step(doc, 0.002, defaultPsu(), defaultGen());
-    const iHot = snapHot.components.get('led1')!.current * 1000;
-    assert(iCold < 0.2 && iHot > 8, `Exp12 NTC alarm failed: 25C=${iCold.toFixed(2)}mA, 95C=${iHot.toFixed(1)}mA`);
-    results.push(`PASS Exp12 NTC Sensor Conditioning: 25°C Alarm OFF (${iCold.toFixed(2)}mA) -> 95°C Alarm ON (${iHot.toFixed(1)}mA)`);
+    const setTemp = (tempC: number) => {
+      doc.components.find((c) => c.id === 'ntc1')!.params.temperatureC = tempC;
+      let sp = solver.step(doc, 0.002, defaultPsu(), defaultGen());
+      for (let i = 0; i < 4; i++) sp = solver.step(doc, 0.002, defaultPsu(), defaultGen());
+      return sp;
+    };
+    const sp25 = setTemp(25);
+    const v25 = sp25.components.get('ntc1')!.voltageDrop;
+    const i25 = sp25.components.get('led1')!.current * 1000;
+    const sp70 = setTemp(70);
+    const v70 = sp70.components.get('ntc1')!.voltageDrop;
+    const i70 = sp70.components.get('led1')!.current * 1000;
+    const sp80 = setTemp(80);
+    const i80 = sp80.components.get('led1')!.current * 1000;
+    const sp83 = setTemp(83);
+    const i83 = sp83.components.get('led1')!.current * 1000;
+    const sp95 = setTemp(95);
+    const v95 = sp95.components.get('ntc1')!.voltageDrop;
+    const i95 = sp95.components.get('led1')!.current * 1000;
+    const iCmpOut = sp95.components.get('cmp1')!.current * 1000;
+    const sp78 = setTemp(78); // hysteresis release below 79.6°C
+    const i78 = sp78.components.get('led1')!.current * 1000;
+    assert(Math.abs(v25 - 2.5) < 0.02 && i25 < 0.2, `Exp12 25C failed: V=${v25.toFixed(2)}V I=${i25.toFixed(2)}mA`);
+    assert(Math.abs(v70 - 0.75) < 0.03 && i70 < 0.2, `Exp12 70C must be OFF: V=${v70.toFixed(2)}V I=${i70.toFixed(2)}mA`);
+    assert(i80 < 0.2 && i83 > 8 && i95 > 8 && Math.abs(v95 - 0.373) < 0.02, `Exp12 80/83/95C trip failed: i80=${i80.toFixed(1)}, i83=${i83.toFixed(1)}, v95=${v95.toFixed(3)}`);
+    assert(iCmpOut > 8, `Exp12 Comparator output branch current missing: ${iCmpOut.toFixed(2)}mA`);
+    assert(i78 < 0.2, `Exp12 78C hysteresis release failed: i78=${i78.toFixed(1)}mA`);
+    results.push(`PASS Exp12 NTC Conditioning (80.9°C exact): 25°C=${v25.toFixed(2)}V(OFF), 70°C=${v70.toFixed(2)}V(OFF), 83°C=ON(${i83.toFixed(1)}mA), 95°C=${v95.toFixed(2)}V(ON), 78°C=OFF`);
   }
 
   // 11. Exp 13 & 14: Automotive Relay & Dual-Relay Motor Reversal

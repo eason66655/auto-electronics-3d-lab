@@ -206,7 +206,7 @@ export function analyzeCircuitDiagnostics(
       }
     }
 
-    // 8. IC POWER RAIL CHECK (LM358 / NE555 / Comparator / Logic Gate)
+    // 8. IC POWER RAIL & FLOATING INPUT CHECK (LM358 / NE555 / Comparator / Logic Gate)
     if (comp.type === 'lm358' || comp.type === 'ne555' || comp.type === 'comparator' || comp.type === 'logic_gate') {
       const vccSpan = (rt.pinVoltages.vcc ?? 0) - (rt.pinVoltages.gnd ?? 0);
       if (vccSpan < -0.5) {
@@ -227,6 +227,54 @@ export function analyzeCircuitDiagnostics(
           suggestion: '请确认芯片 VCC 脚已接 5V–12V 正电源，且 GND 脚已可靠接地。',
           componentId: comp.id,
         });
+      } else if (vccSpan >= 1.5) {
+        const reqInputs =
+          comp.type === 'lm358' || comp.type === 'comparator'
+            ? ['in_p', 'in_n']
+            : comp.type === 'logic_gate'
+              ? String(comp.params.gateType ?? 'AND') === 'NOT'
+                ? ['a']
+                : ['a', 'b']
+              : [];
+        const floatingPins = reqInputs.filter((pid) => (nodeDegree.get(pins[pid]) ?? 0) <= 1);
+        if (floatingPins.length > 0) {
+          push({
+            id: `tip_ic_float_${comp.id}`,
+            severity: 'tip',
+            title: `芯片输入端悬空 (${comp.label})`,
+            reason: `检测到 ${floatingPins.join(' / ').toUpperCase()} 引脚未接任何回路，悬空输入易受干扰导致输出电平不确定。`,
+            suggestion: '请将悬空输入脚接入信号源、分压电阻、反馈支路或参考地。',
+            componentId: comp.id,
+          });
+        }
+      }
+    }
+
+    // 8b. Opposing/mismatched DC Voltage Sources directly in parallel
+    if (comp.type === 'dc_source' || comp.type === 'battery') {
+      for (const other of doc.components) {
+        if (other.id <= comp.id || (other.type !== 'dc_source' && other.type !== 'battery')) continue;
+        const oPins = net.compPinNodes.get(other.id);
+        if (!oPins) continue;
+        const samePair =
+          (pins.pos === oPins.pos && pins.neg === oPins.neg) ||
+          (pins.pos === oPins.neg && pins.neg === oPins.pos);
+        if (!samePair) continue;
+        const v1 = Number(comp.params.voltage ?? 12);
+        const v2 = Number(other.params.voltage ?? 12);
+        const reversed = pins.pos === oPins.neg && pins.neg === oPins.pos;
+        if (reversed || Math.abs(v1 - v2) > 0.8) {
+          push({
+            id: `fault_src_conflict_${comp.id}_${other.id}`,
+            severity: 'fault',
+            title: `双电源并联冲突 (${comp.label} vs ${other.label})`,
+            reason: reversed
+              ? '两台直流电源极性反接并联，会产生极大短路环流烧毁电源。'
+              : `两台电压不等的直流电源（${v1}V 与 ${v2}V）直接并联，将产生大环流。`,
+            suggestion: '禁止将不等压或反极性电压源直接并联；若需双电源供电（±12V），请将两电源串联并把中间节点接地。',
+            componentId: comp.id,
+          });
+        }
       }
     }
 

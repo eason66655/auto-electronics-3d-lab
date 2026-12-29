@@ -537,7 +537,7 @@ export const COMPONENT_CATALOG: Record<ComponentType, ComponentDefinition> = {
     category: 'ic',
     categoryLabel: '集成电路',
     shortCode: 'GATE',
-    description: '支持切换 AND / OR / NAND / XOR 逻辑运算，按 0.5·VCC 阈值判别输入高低电平并驱动输出。',
+    description: '支持切换 AND / OR / NAND / NOR / XOR / NOT 逻辑运算，按 0.5·VCC 阈值判别输入高低电平并驱动输出。',
     pins: [
       { id: 'a', label: 'A', localPos: [-1.5 * P, 0.04, 1.5 * P], role: 'in' },
       { id: 'b', label: 'B', localPos: [-0.5 * P, 0.04, 1.5 * P], role: 'in' },
@@ -556,7 +556,9 @@ export const COMPONENT_CATALOG: Record<ComponentType, ComponentDefinition> = {
           { value: 'AND', label: '与门 (AND)' },
           { value: 'OR', label: '或门 (OR)' },
           { value: 'NAND', label: '与非门 (NAND)' },
+          { value: 'NOR', label: '或非门 (NOR)' },
           { value: 'XOR', label: '异或门 (XOR)' },
+          { value: 'NOT', label: '非门 (NOT / A端)' },
         ],
       },
     ],

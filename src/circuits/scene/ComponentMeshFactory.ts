@@ -184,6 +184,43 @@ export class CircuitMaterials {
     }
     return m;
   }
+
+  public isSharedMaterial(mat: THREE.Material): boolean {
+    if (
+      mat === this.tinnedLead ||
+      mat === this.chrome ||
+      mat === this.copperCoil ||
+      mat === this.copperSolid ||
+      mat === this.brass ||
+      mat === this.resistorBody ||
+      mat === this.ceramicTan ||
+      mat === this.ecapSleeve ||
+      mat === this.ecapVentTop ||
+      mat === this.icBlack ||
+      mat === this.ferriteDark ||
+      mat === this.pcbBlue ||
+      mat === this.aluminumTab ||
+      mat === this.brushedSteel ||
+      mat === this.housingRed ||
+      mat === this.housingBlack ||
+      mat === this.housingBlue ||
+      mat === this.zenerGlass ||
+      mat === this.clearGlass ||
+      mat === this.clearRelayShell ||
+      mat === this.pinGoldMat ||
+      mat === this.batteryLabelMat ||
+      mat === this.relayCapMat
+    ) {
+      return true;
+    }
+    for (const m of this.icTopMats.values()) {
+      if (m === mat) return true;
+    }
+    for (const m of this.sourceFaceMats.values()) {
+      if (m === mat) return true;
+    }
+    return false;
+  }
 }
 
 /** Shared Lathe geometry for authentic dog-bone axial resistor body */
@@ -1742,6 +1779,25 @@ export function buildComponentVisual(
       h.badgeEl.remove();
       h.mat.dispose();
     }
+    // Dispose component-owned GPU geometries and non-shared materials to prevent WebGL memory leaks!
+    const disposedGeoms = new Set<THREE.BufferGeometry>();
+    const disposedMats = new Set<THREE.Material>();
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && mesh.geometry !== cachedResistorGeom && !disposedGeoms.has(mesh.geometry)) {
+        disposedGeoms.add(mesh.geometry);
+        mesh.geometry.dispose();
+      }
+      if (mesh.material) {
+        const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        for (const m of list) {
+          if (m && !mats.isSharedMaterial(m) && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose();
+          }
+        }
+      }
+    });
   };
 
   return {

@@ -578,7 +578,7 @@ export const EXPERIMENTS_CATALOG: ExperimentSpec[] = [
     ],
     principle: '上电后电容经 R1+R2 充电，升至 2/3 Vcc（6.0V）时内部上比较器翻转使 OUT 变低并导通 Pin 7 放电管，电容经 R2 放电至 1/3 Vcc（3.0V）后再次翻转充电。理论振荡频率 f = 1.44 / ((R1 + 2·R2)·C) ≈ 2.67 Hz！',
     operationGuide: '观察 3D 蓝色 LED 以约 2.7Hz 规律闪烁，同时示波器 CH1 显示 Pin 3 方波输出、CH2 显示电容 3V↔6V 真实锯齿充放电波！修改 C1 容值实时改变闪烁频率。',
-    expectedResult: 'CH1 输出稳定方波（高约 7.9V / 低约 0.1V），CH2 精准在 3.0V 与 6.0V 之间锯齿振荡，LED 同步闪烁。',
+    expectedResult: 'CH1 输出稳定方波（带 330Ω+LED 负载时高电平约 7.5V、空载约 7.9V，低电平约 0.1V），CH2 精准在 3.0V 与 6.0V 之间锯齿振荡，LED 同步闪烁。',
     questions: [
       '为何此电路充电时间（经 R1+R2）总是长于放电时间（仅经 R2），导致占空比大于 50%？',
       'NE555 振荡器可用于模拟汽车转向灯闪光器或传感器脉冲信号源，如何实现占空比可调？',
@@ -694,17 +694,17 @@ export const EXPERIMENTS_CATALOG: ExperimentSpec[] = [
     purpose: '还原汽车 ECU 冷却液温度（ECT）采集前端：利用分压电桥、LM358 电压跟随缓冲与比较器实现超温故障灯报警。',
     requiredParts: ['5V 基准电源 ×1', 'NTC 热敏电阻 ×1', '2.5kΩ 上拉电阻 ×1', '10kΩ 阈值电位器 ×1', 'LM358 缓冲运放 ×1', 'LM393 比较器 ×1', '红色报警 LED ×1'],
     schematicAscii: `
-  [+5V] ─▶ [R1 2.5kΩ] ─┬─▶ [NTC 水温] ─▶ [GND]
-                       └─▶ [LM358 跟随器] ─▶ CMP IN-
-  [+5V] ─▶ [RV1 阈值电位器 25%] ───────────▶ CMP IN+ ─▶ OUT ─▶ [330Ω] ─▶ [高温报警LED]`,
+  [+5V] ─▶ [R1 2.5kΩ] ─┬─▶ [NTC 水温 R25=2.5kΩ, B=3950K] ─▶ [GND]
+                       └─▶ [LM358 电压跟随器] ─▶ CMP IN-
+  [+5V] ─▶ [RV1 10kΩ 89% → Vth=0.55V] ────────▶ CMP IN+ ─▶ OUT ─▶ [R2 220Ω] ─▶ [高温报警LED]`,
     steps: [
-      '5V 基准电源通过 2.5kΩ 精密上拉电阻连接 NTC 水温传感器至地。',
-      'NTC 分压节点接入 LM358 同相端（OUT 短接 IN- 构成高输入阻抗电压跟随器）。',
-      'LM358 输出接入比较器反相端 IN-，电位器设定 1.25V 报警阈值接入同相端 IN+，比较器输出驱动红色超温报警灯。',
+      '5V 基准电源通过 2.5kΩ 精密上拉电阻连接 NTC 水温传感器（R25=2.5kΩ，B=3950K）至地。',
+      'NTC 分压节点接入 LM358 同相端（OUT 短接 IN- 构成高输入阻抗电压跟随器），消除后级负载效应。',
+      'LM358 输出接入比较器反相端 IN-，电位器 RV1（position=89%）设定 0.55V 报警阈值接入同相端 IN+，比较器输出经 220Ω 电阻驱动红色超温报警灯。',
     ],
-    principle: '常温 25℃ 时 NTC ≈ 2.5kΩ，分压为 2.50V（高于 1.25V 阈值），比较器输出低电平报警灯熄灭；当水温异常升至 >80℃ 时 NTC 阻值骤降至 <450Ω，采样电压跌破 1.25V，比较器翻转输出高电平点亮仪表盘高温报警灯！',
-    operationGuide: '点击 NTC 热敏电阻，在右侧属性栏将“环境/水温”从 25℃ 逐步升高至 60℃、95℃，实时观察万用表电压下降并在超过 ~70℃ 时自动点亮红色高温报警 LED！',
-    expectedResult: '25℃ 时采样电压 2.50V（报警灯灭）；95℃ 时采样电压跌至约 0.45V（<1.25V 阈值），红色高温警告灯立即点亮。',
+    principle: '按 NTC B 值方程 R(T)=2500·exp[3950·(1/(T+273.15)-1/298.15)]：常温 25℃ 时 R_NTC=2500Ω，分压 2.50V（远高于 0.55V 阈值，灯灭）；70℃ 时 R_NTC=440Ω、分压 0.75V（仍未超温）；当水温升至 80.9℃ 时 R_NTC=309Ω、分压恰好跌至 0.55V 阈值（计入比较器 20mV 迟滞窗口，升温至 82.1℃ 可靠点亮报警灯，降温回 79.6℃ 解除报警，防止临界抖动）。',
+    operationGuide: '点击 NTC 热敏电阻，在右侧属性栏将“环境/水温”依次从 25℃ 调至 70℃、80℃、85℃、95℃，对照万用表分压读数，验证超过 82.1℃ 触发高温报警、回落至 79.6℃ 解除的迟滞特性！',
+    expectedResult: '25℃ 时采样 2.50V（灯灭）；70℃ 时 0.75V（灯灭）；80.9℃ 达 0.55V 理论阈值（82.1℃ 吸合报警）；95℃ 时 R_NTC=201Ω、采样 0.37V，红色报警 LED 稳定点亮（约 11.9mA）。',
     questions: [
       '为何在 NTC 分压网络与后续电路之间加入 LM358 电压跟随器？',
       '若 NTC 传感器线束意外断路（阻值无穷大），采样电压将变为多少伏？ECU 如何据此报出故障码？',
@@ -718,7 +718,7 @@ export const EXPERIMENTS_CATALOG: ExperimentSpec[] = [
         { id: 'rpu', type: 'resistor', label: 'R1 (2.5kΩ)', position: [-2.4, 0, -1.4], rotationY: 0, params: { resistance: 2500, powerRating: 0.25 } },
         { id: 'ntc1', type: 'thermistor', label: 'ECT (NTC)', position: [-2.4, 0, 0.4], rotationY: Math.PI / 2, params: { r25: 2500, beta: 3950, temperatureC: 25 } },
         { id: 'u1', type: 'lm358', label: 'U1 (缓冲)', position: [-0.4, 0, -0.4], rotationY: 0, params: { gainOpenLoop: 20000 } },
-        { id: 'rv1', type: 'potentiometer', label: 'RV1 (阈值)', position: [-0.4, 0, 1.5], rotationY: 0, params: { resistance: 10000, positionPct: 75 } },
+        { id: 'rv1', type: 'potentiometer', label: 'RV1 (0.55V阈值)', position: [-0.4, 0, 1.5], rotationY: 0, params: { resistance: 10000, positionPct: 89 } },
         { id: 'cmp1', type: 'comparator', label: 'U2 (比较器)', position: [1.6, 0, 0.2], rotationY: 0, params: { hysteresisMv: 20 } },
         { id: 'rled', type: 'resistor', label: 'R2 (220Ω)', position: [3.2, 0, 0.8], rotationY: 0, params: { resistance: 220, powerRating: 0.25 } },
         { id: 'led1', type: 'led', label: '高温报警LED', position: [4.2, 0, -0.4], rotationY: Math.PI / 2, params: { color: 'red', maxCurrentMa: 30 } },
