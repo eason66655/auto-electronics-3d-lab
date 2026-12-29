@@ -1,0 +1,149 @@
+/* ============================================================================
+   AutoLab 3D V3.1 — Industrial Engineering Design System & Tokens
+   Low-saturation dark graphite default + full light workspace theme.
+   Zero AI-style neon glows, gradients, or mushy blur soup.
+   Inspired by CAD / measurement / automotive HMI discipline (4px/8px grid).
+   ============================================================================ */
+
+:root,
+[data-theme='dark'] {
+  /* Core Surfaces (No pure #000000, low visual fatigue) */
+  --ind-bg-0: #101214;
+  --ind-bg-1: #171a1d;
+  --ind-bg-2: #1d2125;
+  --ind-bg-3: #24292e;
+  --ind-hover: #272c31;
+  --ind-active: #2e343b;
+
+  /* Precision Hairlines */
+  --ind-border-subtle: #252a30;
+  --ind-border: #30363d;
+  --ind-border-strong: #424b55;
+
+  /* Typography */
+  --ind-text-1: #e8eaed;
+  --ind-text-2: #929ba5;
+  --ind-text-3: #6c7580;
+
+  /* Single Primary Accent + Functional Engineering Statuses */
+  --ind-accent: #56a8f5;
+  --ind-accent-hover: #6cb5f7;
+  --ind-accent-bg: rgba(86, 168, 245, 0.14);
+  --ind-accent-border: rgba(86, 168, 245, 0.45);
+  --ind-ok: #58be92;
+  --ind-ok-bg: rgba(88, 190, 146, 0.13);
+  --ind-warn: #e5a54b;
+  --ind-warn-bg: rgba(229, 165, 75, 0.13);
+  --ind-fault: #e46767;
+  --ind-fault-bg: rgba(228, 103, 103, 0.14);
+
+  /* Spacing Scale (4px / 8px) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* Restrained Mechanical Radii */
+  --rad-xs: 3px;
+  --rad-sm: 4px;
+  --rad-md: 6px;
+  --rad-lg: 8px;
+
+  /* Restrained Elevation */
+  --ind-shadow-panel: 0 2px 8px rgba(0, 0, 0, 0.24);
+  --ind-shadow-win: 0 8px 28px rgba(0, 0, 0, 0.42);
+
+  /* Layout Dimensions */
+  --header-h: 44px;
+  --footer-h: 34px;
+  --left-panel-w: 256px;
+  --right-panel-w: 316px;
+
+  /* Font Stacks */
+  --font-sans: 'Inter', 'PingFang SC', 'Noto Sans SC', 'Source Han Sans SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Fira Code', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Bridge legacy CSS vars cleanly into V3.1 tokens */
+  --bg-base: var(--ind-bg-0);
+  --bg-panel: var(--ind-bg-2);
+  --bg-panel-solid: var(--ind-bg-1);
+  --bg-card: var(--ind-bg-1);
+  --bg-card-hover: var(--ind-hover);
+  --border-hairline: var(--ind-border);
+  --border-subtle: var(--ind-border-subtle);
+  --border-active: var(--ind-accent-border);
+  --text-primary: var(--ind-text-1);
+  --text-secondary: var(--ind-text-2);
+  --text-muted: var(--ind-text-3);
+  --accent-cyan: var(--ind-accent);
+  --accent-blue: var(--ind-accent);
+  --accent-emerald: var(--ind-ok);
+  --accent-amber: var(--ind-warn);
+  --accent-rose: var(--ind-fault);
+  --shadow-panel: var(--ind-shadow-panel);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+[data-theme='light'] {
+  --ind-bg-0: #eceff2;
+  --ind-bg-1: #f5f7f9;
+  --ind-bg-2: #ffffff;
+  --ind-bg-3: #f0f2f5;
+  --ind-hover: #e8ecf0;
+  --ind-active: #dce2e8;
+
+  --ind-border-subtle: #e1e6eb;
+  --ind-border: #ccd3dc;
+  --ind-border-strong: #aeb8c4;
+
+  --ind-text-1: #14181c;
+  --ind-text-2: #4b5562;
+  --ind-text-3: #6c7785;
+
+  --ind-accent: #1c6ed5;
+  --ind-accent-hover: #165bb5;
+  --ind-accent-bg: rgba(28, 110, 213, 0.1);
+  --ind-accent-border: rgba(28, 110, 213, 0.45);
+  --ind-ok: #1d8a5c;
+  --ind-ok-bg: rgba(29, 138, 92, 0.11);
+  --ind-warn: #b57214;
+  --ind-warn-bg: rgba(181, 114, 20, 0.12);
+  --ind-fault: #c93b3b;
+  --ind-fault-bg: rgba(201, 59, 59, 0.11);
+
+  --ind-shadow-panel: 0 1px 4px rgba(16, 24, 32, 0.08);
+  --ind-shadow-win: 0 8px 24px rgba(16, 24, 32, 0.16);
+  --inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.7);
+}
+
+/* Uniform crisp SVG icon alignment */
+.ui-ico {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: -0.14em;
+}
+
+body.resizing-panels {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+.panel-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 45;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 140ms ease;
+}
+.panel-resize-handle.side-left { right: -3px; }
+.panel-resize-handle.side-right { left: -3px; }
+.panel-resize-handle:hover,
+.panel-resize-handle.dragging {
+  background: var(--ind-accent);
+  opacity: 0.55;
+}

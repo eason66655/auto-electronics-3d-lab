@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
+import { StudioSceneController } from '../../ui/StudioSceneHelper';
 import { MaterialLibrary } from '../../materials/materialLibrary';
 import type { ClipAxis } from '../../types/lab';
 import { POWER_PARTS_CATALOG, POWER_TEST_POINTS } from './powerCatalog';
@@ -31,6 +32,8 @@ export class PowerLabEngine {
   public readonly labelRenderer: CSS2DRenderer;
   public readonly controls: OrbitControls;
   public readonly bench: PowerBuiltScene;
+  private studioCtrl!: StudioSceneController;
+  private keyLightRef?: THREE.DirectionalLight;
 
   private readonly container: HTMLElement;
   private readonly callbacks: PowerEngineCallbacks;
@@ -108,6 +111,19 @@ export class PowerLabEngine {
     this.controls.update();
 
     this.setupLightsAndFloor();
+    this.studioCtrl = new StudioSceneController({
+      container,
+      scene: this.scene,
+      renderer: this.renderer,
+      labelLayer,
+      camera: this.camera,
+      controls: this.controls,
+      defaultPos: new THREE.Vector3(0.6, 7.6, 9.6),
+      defaultTarget: new THREE.Vector3(-0.3, 0.75, -0.35),
+      gridY: -0.02,
+      gridSize: 22,
+      keyLight: this.keyLightRef,
+    });
 
     this.bench = buildPowerSystemBench(this.mats);
     this.scene.add(this.bench.root);
@@ -132,9 +148,10 @@ export class PowerLabEngine {
   private setupLightsAndFloor(): void {
     this.scene.add(new THREE.HemisphereLight(0xe2f1ff, 0x1e293b, 0.85));
 
-    const key = new THREE.DirectionalLight(0xfff8ed, 2.3);
+    const key = new THREE.DirectionalLight(0xfff8ed, 2.25);
     key.position.set(6, 11, 7);
     key.castShadow = true;
+    this.keyLightRef = key;
     key.shadow.mapSize.set(2048, 2048);
     key.shadow.camera.near = 2;
     key.shadow.camera.far = 30;
@@ -488,6 +505,7 @@ export class PowerLabEngine {
 
     this.renderer.render(this.scene, this.camera);
     this.labelRenderer.render(this.scene, this.camera);
+    this.studioCtrl.tick(dt, this.labelsVisible);
   };
 
   public getSelectedPartId(): PowerPartId | null {

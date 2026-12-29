@@ -3,6 +3,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
 import { MaterialLibrary } from '../materials/materialLibrary';
+import { setRestrainedContourOutline, StudioSceneController } from '../ui/StudioSceneHelper';
+import { workspaceSettings } from '../ui/WorkspaceSettings';
 import { createLabFloorTexture } from '../materials/textures';
 import type { CameraPreset, ClipAxis, LabPartHandle } from '../types/lab';
 
@@ -63,6 +65,8 @@ export class LabEngine {
   private clipAxis: ClipAxis = 'off';
   private clipPosNormalized = 0; // -1..1
   private readonly clipFrameGroup: THREE.Group;
+  private studioCtrl!: StudioSceneController;
+  private keyLightRef?: THREE.DirectionalLight;
   private readonly clipBounds = { x: 4.0, y: 3.4, z: 3.2 };
 
   // Smooth camera flight
@@ -148,6 +152,20 @@ export class LabEngine {
     this.setupLighting();
     this.setupLabFloor();
 
+    this.studioCtrl = new StudioSceneController({
+      container,
+      scene: this.scene,
+      renderer: this.renderer,
+      labelLayer,
+      camera: this.camera,
+      controls: this.controls,
+      defaultPos: this.defaultCamPos,
+      defaultTarget: this.defaultCamTarget,
+      gridY: -1.16,
+      gridSize: 22,
+      keyLight: this.keyLightRef,
+    });
+
     // Clipping laser cutting guide frame (not clipped by clippingPlane!)
     this.clipFrameGroup = this.createClippingGuideFrame();
     this.clipFrameGroup.visible = false;
@@ -169,10 +187,11 @@ export class LabEngine {
     const hemi = new THREE.HemisphereLight(0xdce8ff, 0x162030, 0.65);
     this.scene.add(hemi);
 
-    // Main Key Light (cool-white overhead studio softbox)
-    const keyLight = new THREE.DirectionalLight(0xf6f9ff, 2.35);
+    // Main Key Light (neutral studio softbox)
+    const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.25);
     keyLight.position.set(6.5, 11.5, 7.5);
     keyLight.castShadow = true;
+    this.keyLightRef = keyLight;
     keyLight.shadow.mapSize.set(2048, 2048);
     keyLight.shadow.camera.near = 1;
     keyLight.shadow.camera.far = 28;
@@ -525,8 +544,11 @@ export class LabEngine {
     const isSelected = this.selectedPartId === partId;
     const isHovered = this.hoveredPartId === partId && !isSelected;
 
-    const emissiveHex = isSelected ? 0x0ea5e9 : isHovered ? 0x38bdf8 : 0x000000;
-    const emissiveIntensity = isSelected ? 0.34 : isHovered ? 0.18 : 0.0;
+    // Restrained CAD contour edge highlight + ultra-subtle accent tint (never dyes entire model flat!)
+    setRestrainedContourOutline(part.root, isSelected ? 'selected' : isHovered ? 'hover' : 'none');
+
+    const emissiveHex = isSelected ? 0x56a8f5 : isHovered ? 0x7cb9f2 : 0x000000;
+    const emissiveIntensity = isSelected ? 0.11 : isHovered ? 0.05 : 0.0;
 
     part.root.traverse((obj) => {
       if (!(obj instanceof THREE.Mesh)) return;
@@ -607,14 +629,20 @@ export class LabEngine {
         }
       }
 
-      // Smooth camera flight
+      // Smooth camera flight (instant snap when smoothCamera is disabled)
       if (this.flight.active) {
-        this.flight.elapsed += dt;
-        const u = Math.min(1, this.flight.elapsed / this.flight.duration);
-        const ease = 1 - Math.pow(1 - u, 3);
-        this.camera.position.lerpVectors(this.flight.startPos, this.flight.endPos, ease);
-        this.controls.target.lerpVectors(this.flight.startTarget, this.flight.endTarget, ease);
-        if (u >= 1) this.flight.active = false;
+        if (!workspaceSettings.get().smoothCamera) {
+          this.camera.position.copy(this.flight.endPos);
+          this.controls.target.copy(this.flight.endTarget);
+          this.flight.active = false;
+        } else {
+          this.flight.elapsed += dt;
+          const u = Math.min(1, this.flight.elapsed / this.flight.duration);
+          const ease = 1 - Math.pow(1 - u, 3);
+          this.camera.position.lerpVectors(this.flight.startPos, this.flight.endPos, ease);
+          this.controls.target.lerpVectors(this.flight.startTarget, this.flight.endTarget, ease);
+          if (u >= 1) this.flight.active = false;
+        }
       }
 
       this.controls.update();
@@ -626,6 +654,7 @@ export class LabEngine {
 
       this.renderer.render(this.scene, this.camera);
       this.labelRenderer.render(this.scene, this.camera);
+      this.studioCtrl.tick(dt, this.labelsVisible);
     };
     this.animationFrameId = requestAnimationFrame(tick);
   }

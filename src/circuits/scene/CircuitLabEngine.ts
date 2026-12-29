@@ -27,6 +27,8 @@ import {
 import { createRefinedEsdMatTexture, createWoodBenchTexture } from './circuitTextures';
 import { CircuitEffectsManager } from './EffectsManager';
 import { WireVisualManager } from './WireVisualManager';
+import { StudioSceneController } from '../../ui/StudioSceneHelper';
+import { workspaceSettings } from '../../ui/WorkspaceSettings';
 
 export type ProbeTargetSlot = 'dmmRed' | 'dmmBlack' | 'scopeCh1' | 'scopeCh2' | null;
 
@@ -67,6 +69,8 @@ export class CircuitLabEngine {
   private readonly container: HTMLElement;
   private readonly callbacks: CircuitEngineCallbacks;
   private readonly mats = new CircuitMaterials();
+  private studioCtrl!: StudioSceneController;
+  private keyLightRef?: THREE.DirectionalLight;
 
   private readonly componentGroup = new THREE.Group();
   private readonly visuals = new Map<string, BuiltComponentVisual>();
@@ -181,6 +185,19 @@ export class CircuitLabEngine {
     this.controls.update();
 
     this.setupLightingAndBench();
+    this.studioCtrl = new StudioSceneController({
+      container,
+      scene: this.scene,
+      renderer: this.renderer,
+      labelLayer,
+      camera: this.camera,
+      controls: this.controls,
+      defaultPos: new THREE.Vector3(0.0, 9.6, 8.6),
+      defaultTarget: new THREE.Vector3(0.0, 0.2, 0.25),
+      gridY: -0.09,
+      gridSize: 24,
+      keyLight: this.keyLightRef,
+    });
 
     this.scene.add(this.breadboard.root);
     this.scene.add(this.componentGroup);
@@ -216,9 +233,10 @@ export class CircuitLabEngine {
     // Bright, crisp daylight-studio electronics lab lighting (CRUMB 3D style!)
     this.scene.add(new THREE.HemisphereLight(0xf8fafc, 0x3a2d24, 0.95));
 
-    const key = new THREE.DirectionalLight(0xfff9ee, 2.55);
+    const key = new THREE.DirectionalLight(0xfff9ee, 2.35);
     key.position.set(4.5, 13.5, 6.2);
     key.castShadow = true;
+    this.keyLightRef = key;
     key.shadow.mapSize.set(1536, 1536);
     key.shadow.camera.left = -9;
     key.shadow.camera.right = 9;
@@ -1268,12 +1286,18 @@ export class CircuitLabEngine {
     this.lastTime = now;
 
     if (this.camAnim) {
-      this.camAnim.t += dt;
-      const u = Math.min(1, this.camAnim.t / this.camAnim.duration);
-      const ease = 1 - Math.pow(1 - u, 3);
-      this.camera.position.lerpVectors(this.camAnim.startPos, this.camAnim.endPos, ease);
-      this.controls.target.lerpVectors(this.camAnim.startTarget, this.camAnim.endTarget, ease);
-      if (u >= 1) this.camAnim = null;
+      if (!workspaceSettings.get().smoothCamera) {
+        this.camera.position.copy(this.camAnim.endPos);
+        this.controls.target.copy(this.camAnim.endTarget);
+        this.camAnim = null;
+      } else {
+        this.camAnim.t += dt;
+        const u = Math.min(1, this.camAnim.t / this.camAnim.duration);
+        const ease = 1 - Math.pow(1 - u, 3);
+        this.camera.position.lerpVectors(this.camAnim.startPos, this.camAnim.endPos, ease);
+        this.controls.target.lerpVectors(this.camAnim.startTarget, this.camAnim.endTarget, ease);
+        if (u >= 1) this.camAnim = null;
+      }
     }
 
     this.controls.update();
@@ -1347,5 +1371,6 @@ export class CircuitLabEngine {
 
     this.renderer.render(this.scene, this.camera);
     this.labelRenderer.render(this.scene, this.camera);
+    this.studioCtrl.tick(dt, this.labelsVisible);
   };
 }

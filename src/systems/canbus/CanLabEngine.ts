@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRenderer.js';
+import { StudioSceneController } from '../../ui/StudioSceneHelper';
 import { MaterialLibrary } from '../../materials/materialLibrary';
 import { CAN_PARTS_CATALOG, CAN_TEST_POINTS } from './canCatalog';
 import { buildCanBusBench, type CanBuiltScene } from './CanPartsBuilder';
@@ -26,6 +27,8 @@ export class CanLabEngine {
   public readonly labelRenderer: CSS2DRenderer;
   public readonly controls: OrbitControls;
   public readonly bench: CanBuiltScene;
+  private studioCtrl!: StudioSceneController;
+  private keyLightRef?: THREE.DirectionalLight;
 
   private readonly container: HTMLElement;
   private readonly callbacks: CanEngineCallbacks;
@@ -99,6 +102,19 @@ export class CanLabEngine {
     this.controls.update();
 
     this.setupLightsAndFloor();
+    this.studioCtrl = new StudioSceneController({
+      container,
+      scene: this.scene,
+      renderer: this.renderer,
+      labelLayer,
+      camera: this.camera,
+      controls: this.controls,
+      defaultPos: new THREE.Vector3(0.35, 7.6, 10.0),
+      defaultTarget: new THREE.Vector3(-0.2, 0.45, 0.15),
+      gridY: -0.01,
+      gridSize: 22,
+      keyLight: this.keyLightRef,
+    });
     this.bench = buildCanBusBench(this.mats);
     this.scene.add(this.bench.root);
     this.bindEvents();
@@ -107,10 +123,11 @@ export class CanLabEngine {
   private setupLightsAndFloor(): void {
     this.scene.add(new THREE.HemisphereLight(0xe2f1ff, 0x1e293b, 0.9));
 
-    const key = new THREE.DirectionalLight(0xfff8ed, 2.25);
+    const key = new THREE.DirectionalLight(0xfff8ed, 2.2);
     key.position.set(5, 11, 7);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    this.keyLightRef = key;
+    key.shadow.mapSize.set(1536, 1536);
     key.shadow.camera.left = -7;
     key.shadow.camera.right = 7;
     key.shadow.camera.top = 7;
@@ -118,13 +135,13 @@ export class CanLabEngine {
     key.shadow.bias = -0.0004;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    const rim = new THREE.DirectionalLight(0xd4e2f0, 0.85);
     rim.position.set(-7, 5, -6);
     this.scene.add(rim);
 
     const floor = new THREE.Mesh(
       new THREE.CircleGeometry(22, 64),
-      new THREE.MeshStandardMaterial({ color: 0x0d1421, roughness: 0.84, metalness: 0.16 })
+      new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.88, metalness: 0.08 })
     );
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.02;
@@ -404,6 +421,7 @@ export class CanLabEngine {
 
     this.renderer.render(this.scene, this.camera);
     this.labelRenderer.render(this.scene, this.camera);
+    this.studioCtrl.tick(dt, this.labelsVisible);
   };
 
   public getSelectedPartId(): CanNodeId | null {

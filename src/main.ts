@@ -1,4 +1,6 @@
+import './styles/tokens.css';
 import './styles/main.css';
+import './styles/industrial-v31.css';
 import { CircuitLabController } from './circuits/ui/CircuitLabController';
 import { LabEngine } from './engine/LabEngine';
 import { autoSound } from './game/AutoSoundEngine';
@@ -10,7 +12,11 @@ import { ChassisLabController } from './systems/chassis/ChassisLabController';
 import { EMSSystem } from './systems/ems/EMSSystem';
 import { PowerLabController } from './systems/power/PowerLabController';
 import type { SystemId } from './types/lab';
+import { icon } from './ui/icons';
+import { attachPanelResizer } from './ui/PanelResizer';
+import { SettingsModal } from './ui/SettingsModal';
 import { UIController } from './ui/UIController';
+import { workspaceSettings } from './ui/WorkspaceSettings';
 
 function bootstrap(): void {
   const viewport = document.getElementById('viewport-container');
@@ -98,7 +104,7 @@ function bootstrap(): void {
     }
     if (btnSound) {
       const muted = autoSound.isMuted();
-      btnSound.textContent = muted ? '🔇' : '🔊';
+      btnSound.innerHTML = icon(muted ? 'volumeX' : 'volume2', 13);
       btnSound.dataset.active = String(!muted);
     }
   };
@@ -170,9 +176,51 @@ function bootstrap(): void {
   btnFocusFs?.addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', () => {
     const isFs = Boolean(document.fullscreenElement);
-    if (btnFs) btnFs.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
-    if (btnFocusFs) btnFocusFs.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
+    if (btnFs) btnFs.innerHTML = icon(isFs ? 'minimize' : 'maximize', 13);
+    if (btnFocusFs) btnFocusFs.textContent = isFs ? '退出全屏' : '全屏';
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  });
+
+  // V3.1 Industrial Settings Modal, Quick Theme Switcher & Draggable Panel Splitters
+  const settingsModal = new SettingsModal();
+  document.getElementById('btn-open-settings')?.addEventListener('click', () => settingsModal.toggle());
+
+  const btnTheme = document.getElementById('btn-theme-toggle');
+  const syncThemeBtn = () => {
+    const isDark = workspaceSettings.get().theme === 'dark';
+    if (btnTheme) btnTheme.innerHTML = icon(isDark ? 'sun' : 'moon', 13);
+  };
+  workspaceSettings.subscribe(syncThemeBtn);
+  syncThemeBtn();
+  btnTheme?.addEventListener('click', () => {
+    const cur = workspaceSettings.get();
+    const nextTheme = cur.theme === 'dark' ? 'light' : 'dark';
+    workspaceSettings.update({
+      theme: nextTheme,
+      studioBg: cur.studioBg === 'grid' ? 'grid' : nextTheme,
+    });
+  });
+
+  const emsLeft = document.getElementById('panel-left');
+  const emsRight = document.getElementById('panel-right');
+  if (emsLeft) attachPanelResizer(emsLeft, 'left');
+  if (emsRight) attachPanelResizer(emsRight, 'right');
+
+  // Pause rendering cleanly when browser tab loses visibility to save laptop CPU/GPU
+  document.addEventListener('visibilitychange', () => {
+    const hidden = document.hidden;
+    engine.setPaused(hidden || currentSys !== 'ems');
+    if (hidden) {
+      powerLab?.setActive(false);
+      chassisLab?.setActive(false);
+      circuitLab?.setActive(false);
+      canLab?.setActive(false);
+    } else {
+      if (currentSys === 'power') powerLab?.setActive(true);
+      else if (currentSys === 'chassis') chassisLab?.setActive(true);
+      else if (currentSys === 'circuits') circuitLab?.setActive(true);
+      else if (currentSys === 'canbus') canLab?.setActive(true);
+    }
   });
 
   engine.start();

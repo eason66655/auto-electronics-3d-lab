@@ -11,84 +11,93 @@
   </head>
   <body>
     <div id="app">
-      <!-- Top Industrial Header Bar -->
+      <!-- Top Industrial Desktop Engineering Bar (44px) -->
       <header class="lab-header">
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
-              <rect x="2" y="2" width="20" height="20" rx="4" stroke="#38bdf8" stroke-width="1.6"/>
-              <path d="M7 12h3l2-5 2 10 2-5h1" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <path d="M7 12h2.5l2-4.5 2.5 9 2-4.5H17"/>
             </svg>
           </div>
           <div class="brand-text">
-            <h1>汽车电子技术 3D 数字实验室</h1>
-            <span class="brand-sub">AUTOMOTIVE ELECTRONICS DIGITAL BENCH · V3.0</span>
+            <h1>AutoLab 3D</h1>
+            <span class="brand-sub">V3.1</span>
           </div>
         </div>
 
         <nav class="system-tabs" id="system-tabs" aria-label="电子系统切换">
           <button class="sys-tab active" data-system="ems">
-            <span class="tab-idx">01</span>
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="7" width="14" height="10" rx="1.5"/><path d="M8 7V5h8v2M5 10H3v4h2M19 10h2v4h-2M9 17v2h6v-2"/></svg>
             <span>发动机电控</span>
-            <span class="status-dot live" title="已就绪"></span>
           </button>
           <button class="sys-tab" data-system="power">
-            <span class="tab-idx">02</span>
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="11" rx="1.5"/><path d="M7 7V5h3v2M14 7V5h3v2M7.5 12.5h3M9 11v3M14 12.5h3"/></svg>
             <span>电源系统</span>
-            <span class="status-dot live" title="已就绪"></span>
           </button>
           <button class="sys-tab" data-system="chassis">
-            <span class="tab-idx">03</span>
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="M9 16.5h6M4 16.5H3v-4l3-4.5h9l3.5 4.5H21v4h-1"/></svg>
             <span>底盘电控</span>
-            <span class="status-dot live" title="已就绪"></span>
           </button>
           <button class="sys-tab" data-system="circuits">
-            <span class="tab-idx">04</span>
-            <span>电子电路实验台</span>
-            <span class="status-dot live" title="已就绪"></span>
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M9 4v3M15 4v3M9 17v3M15 17v3M4 9h3M4 15h3M17 9h3M17 15h3"/></svg>
+            <span>电路实验台</span>
           </button>
           <button class="sys-tab" data-system="canbus">
-            <span class="tab-idx">05</span>
-            <span>CAN总线</span>
-            <span class="status-dot live" title="已就绪"></span>
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18M3 16h18M7 8v8M12 8v8M17 8v8"/></svg>
+            <span>CAN 总线</span>
           </button>
         </nav>
 
         <div class="header-actions">
-          <button class="hdr-btn career-pill-btn" id="btn-open-career" title="打开汽修工坊派单大厅、装备商店与技师成就">
-            🏆 <span id="hdr-career-text">Lv.1 · ¥500 · 派单</span>
+          <span class="hdr-sim-badge" id="hdr-sim-status" title="实时仿真运行状态"><i class="hdr-sim-dot"></i><span id="hdr-sim-text">仿真运行</span></span>
+          <button class="hdr-btn career-pill-btn" id="btn-open-career" title="汽修工坊派单大厅与诊断装备">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><polyline points="9 14 11 16 15 12"/></svg>
+            <span id="hdr-career-text">Lv.1 · ¥500 · 派单</span>
           </button>
-          <button class="hdr-btn" id="btn-global-obd" title="OBD-II 一键读故障码（需商店解锁专业扫描仪）">
-            🔍 OBD
+          <div class="hdr-divider"></div>
+          <button class="hdr-btn" id="btn-global-obd" title="OBD-II 故障扫描仪">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span>OBD</span>
           </button>
-          <button class="hdr-btn" id="btn-global-thermal" title="FLIR 红外热成像仪（需商店解锁）" data-active="false">
-            🔥 热成像
-          </button>
-          <button class="hdr-btn" id="btn-global-sound" title="开关发动机与工具实景音效" data-active="true">
-            🔊
+          <button class="hdr-btn" id="btn-global-thermal" title="红外热成像视图" data-active="false">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
+            <span>热成像</span>
           </button>
           <button class="hdr-btn" id="btn-toggle-labels" title="切换 3D 零件标注" data-active="false">
-            <span class="dot"></span> 标注
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><circle cx="7" cy="7" r="1"/></svg>
+            <span>标注</span>
           </button>
-          <button class="hdr-btn" id="btn-toggle-scope" title="切换 ECU 实时示波器" data-active="false">
-            <span class="dot"></span> 示波器
+          <button class="hdr-btn" id="btn-toggle-scope" title="切换 ECU 示波器" data-active="false">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M5 13c1.5-4.5 3-4.5 4.5 0s3 4.5 4.5 0 2-3.5 3-3.5"/></svg>
+            <span>示波器</span>
           </button>
-          <button class="hdr-btn" id="btn-reset-view" title="重置相机与视图">
-            重置
+          <button class="hdr-btn" id="btn-reset-view" title="复位视角">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           </button>
-          <button class="hdr-btn" id="btn-focus-mode" title="专注实验模式：隐藏顶部栏与侧边栏，最大化 3D 工作台视野" data-active="false">
-            🎯 专注
+          <div class="hdr-divider"></div>
+          <button class="hdr-btn" id="btn-global-sound" title="开关操作与设备音效" data-active="true" aria-label="声音">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/></svg>
           </button>
-          <button class="hdr-btn" id="btn-fullscreen" title="切换全屏实验视图">
-            ⛶ 全屏
+          <button class="hdr-btn" id="btn-theme-toggle" title="切换深色 / 浅色工程主题" aria-label="切换主题">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button class="hdr-btn" id="btn-open-settings" title="工作区、渲染画质与教学模式设置" aria-label="设置">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="hdr-btn" id="btn-focus-mode" title="专注实验模式" data-active="false" aria-label="专注模式">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="2.5"/></svg>
+          </button>
+          <button class="hdr-btn" id="btn-fullscreen" title="全屏视图" aria-label="全屏">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
           </button>
         </div>
       </header>
 
       <!-- Floating Focus Mode Exit Pill (Visible ONLY in Focus Experiment Mode) -->
       <div class="focus-exit-pill hidden" id="focus-exit-pill">
-        <button class="hdr-btn" id="btn-exit-focus">← 退出专注模式</button>
-        <button class="hdr-btn" id="btn-focus-fullscreen">⛶ 全屏</button>
+        <button class="hdr-btn" id="btn-exit-focus">退出专注</button>
+        <button class="hdr-btn" id="btn-focus-fullscreen">全屏</button>
       </div>
 
       <!-- Main 3D Viewport & Floating Engineering Panels -->
@@ -216,7 +225,7 @@
               <strong id="rpm-display">850 RPM</strong>
             </div>
             <div class="dock-row">
-              <button class="play-btn active" id="btn-sim-play" title="暂停/播放模拟">⏸ 运行</button>
+              <button class="play-btn active" id="btn-sim-play" title="暂停/播放模拟">运行</button>
               <button class="seg-btn active" id="btn-signal-flow" title="开关电流/信号粒子">信号流</button>
               <div class="mini-seg" id="rpm-mode-group">
                 <button class="seg-btn" data-rpm="slow">慢放</button>
@@ -224,7 +233,8 @@
                 <button class="seg-btn" data-rpm="cruise">巡航</button>
                 <button class="seg-btn" data-rpm="wot">全负荷</button>
               </div>
-              <button class="play-btn pw-start-btn" id="btn-rev-throttle" title="按住踩油门轰至 6200 RPM，听四缸高转声浪！">🔥 踩油门</button>
+              <button class="play-btn pw-start-btn" id="btn-rev-throttle" title="按住踩油门轰至 6200 RPM">踩油门</button>
+              <span class="perf-readout hidden" id="global-perf-readout">60 FPS</span>
             </div>
           </div>
 
