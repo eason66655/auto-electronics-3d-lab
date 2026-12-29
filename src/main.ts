@@ -1,16 +1,16 @@
 import './styles/tokens.css';
 import './styles/main.css';
 import './styles/industrial-v31.css';
-import { CircuitLabController } from './circuits/ui/CircuitLabController';
+import type { CircuitLabController } from './circuits/ui/CircuitLabController';
 import { LabEngine } from './engine/LabEngine';
 import { autoSound } from './game/AutoSoundEngine';
 import { CareerModal } from './game/CareerModal';
 import { garageCareer } from './game/GarageCareer';
 import { repairJuice } from './game/RepairJuiceFX';
-import { CanLabController } from './systems/canbus/CanLabController';
-import { ChassisLabController } from './systems/chassis/ChassisLabController';
+import type { CanLabController } from './systems/canbus/CanLabController';
+import type { ChassisLabController } from './systems/chassis/ChassisLabController';
 import { EMSSystem } from './systems/ems/EMSSystem';
-import { PowerLabController } from './systems/power/PowerLabController';
+import type { PowerLabController } from './systems/power/PowerLabController';
 import type { SystemId } from './types/lab';
 import { icon } from './ui/icons';
 import { attachPanelResizer } from './ui/PanelResizer';
@@ -41,6 +41,53 @@ function bootstrap(): void {
     onHoverPart: (partId, x, y) => ui?.handlePartHovered(partId, x, y),
   });
 
+  // On-demand lazy module loaders (improves first-load speed & laptop memory usage)
+  let powerInit: Promise<PowerLabController> | null = null;
+  let chassisInit: Promise<ChassisLabController> | null = null;
+  let circuitInit: Promise<CircuitLabController> | null = null;
+  let canInit: Promise<CanLabController> | null = null;
+
+  const ensurePowerLab = (): Promise<PowerLabController> => {
+    if (powerLab) return Promise.resolve(powerLab);
+    if (!powerInit) {
+      powerInit = import('./systems/power/PowerLabController').then((m) => {
+        powerLab = new m.PowerLabController(powerRoot);
+        return powerLab;
+      });
+    }
+    return powerInit;
+  };
+  const ensureChassisLab = (): Promise<ChassisLabController> => {
+    if (chassisLab) return Promise.resolve(chassisLab);
+    if (!chassisInit) {
+      chassisInit = import('./systems/chassis/ChassisLabController').then((m) => {
+        chassisLab = new m.ChassisLabController(chassisRoot);
+        return chassisLab;
+      });
+    }
+    return chassisInit;
+  };
+  const ensureCircuitLab = (): Promise<CircuitLabController> => {
+    if (circuitLab) return Promise.resolve(circuitLab);
+    if (!circuitInit) {
+      circuitInit = import('./circuits/ui/CircuitLabController').then((m) => {
+        circuitLab = new m.CircuitLabController(circuitRoot);
+        return circuitLab;
+      });
+    }
+    return circuitInit;
+  };
+  const ensureCanLab = (): Promise<CanLabController> => {
+    if (canLab) return Promise.resolve(canLab);
+    if (!canInit) {
+      canInit = import('./systems/canbus/CanLabController').then((m) => {
+        canLab = new m.CanLabController(canRoot);
+        return canLab;
+      });
+    }
+    return canInit;
+  };
+
   // Load Module 1: Engine Electronic Control System (EMS)
   const ems = new EMSSystem(engine);
   ui = new UIController(engine, ems, (sysId) => {
@@ -53,20 +100,28 @@ function bootstrap(): void {
     canLab?.setActive(false);
 
     if (sysId === 'power') {
-      if (!powerLab) powerLab = new PowerLabController(powerRoot);
-      powerLab.setActive(true);
-      powerLab.syncThermal();
+      void ensurePowerLab().then((lab) => {
+        if (currentSys !== 'power') return;
+        lab.setActive(true);
+        lab.syncThermal();
+      });
     } else if (sysId === 'chassis') {
-      if (!chassisLab) chassisLab = new ChassisLabController(chassisRoot);
-      chassisLab.setActive(true);
-      chassisLab.syncThermal();
+      void ensureChassisLab().then((lab) => {
+        if (currentSys !== 'chassis') return;
+        lab.setActive(true);
+        lab.syncThermal();
+      });
     } else if (sysId === 'circuits') {
-      if (!circuitLab) circuitLab = new CircuitLabController(circuitRoot);
-      circuitLab.setActive(true);
+      void ensureCircuitLab().then((lab) => {
+        if (currentSys !== 'circuits') return;
+        lab.setActive(true);
+      });
     } else if (sysId === 'canbus') {
-      if (!canLab) canLab = new CanLabController(canRoot);
-      canLab.setActive(true);
-      canLab.syncThermal();
+      void ensureCanLab().then((lab) => {
+        if (currentSys !== 'canbus') return;
+        lab.setActive(true);
+        lab.syncThermal();
+      });
     } else {
       ems.syncThermalGlow();
     }
@@ -77,10 +132,10 @@ function bootstrap(): void {
     onAcceptTicket: (bay, orderId) => {
       ui?.switchToSystem(bay);
       if (bay === 'ems') ui?.launchWorkOrderById(orderId);
-      else if (bay === 'power') powerLab?.launchWorkOrderById(orderId);
-      else if (bay === 'chassis') chassisLab?.launchWorkOrderById(orderId);
-      else if (bay === 'circuits') circuitLab?.launchChallengeById(orderId);
-      else if (bay === 'canbus') canLab?.launchWorkOrderById(orderId);
+      else if (bay === 'power') void ensurePowerLab().then((l) => l.launchWorkOrderById(orderId));
+      else if (bay === 'chassis') void ensureChassisLab().then((l) => l.launchWorkOrderById(orderId));
+      else if (bay === 'circuits') void ensureCircuitLab().then((l) => l.launchChallengeById(orderId));
+      else if (bay === 'canbus') void ensureCanLab().then((l) => l.launchWorkOrderById(orderId));
     },
   });
 

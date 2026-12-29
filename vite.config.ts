@@ -17,5 +17,16 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    chunkSizeWarningLimit: 750,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('/src/circuits/knowledge/')) return 'circuits-knowledge';
+          if (id.includes('/src/circuits/catalog/')) return 'circuits-catalog';
+          return undefined;
+        },
+      },
+    },
   },
 });
