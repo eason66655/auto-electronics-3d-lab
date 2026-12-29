@@ -22,7 +22,7 @@
           </div>
           <div class="brand-text">
             <h1>汽车电子技术 3D 数字实验室</h1>
-            <span class="brand-sub">AUTOMOTIVE ELECTRONICS DIGITAL BENCH · V2.0</span>
+            <span class="brand-sub">AUTOMOTIVE ELECTRONICS DIGITAL BENCH · V3.0</span>
           </div>
         </div>
 
@@ -76,8 +76,20 @@
           <button class="hdr-btn" id="btn-reset-view" title="重置相机与视图">
             重置
           </button>
+          <button class="hdr-btn" id="btn-focus-mode" title="专注实验模式：隐藏顶部栏与侧边栏，最大化 3D 工作台视野" data-active="false">
+            🎯 专注
+          </button>
+          <button class="hdr-btn" id="btn-fullscreen" title="切换全屏实验视图">
+            ⛶ 全屏
+          </button>
         </div>
       </header>
+
+      <!-- Floating Focus Mode Exit Pill (Visible ONLY in Focus Experiment Mode) -->
+      <div class="focus-exit-pill hidden" id="focus-exit-pill">
+        <button class="hdr-btn" id="btn-exit-focus">← 退出专注模式</button>
+        <button class="hdr-btn" id="btn-focus-fullscreen">⛶ 全屏</button>
+      </div>
 
       <!-- Main 3D Viewport & Floating Engineering Panels -->
       <main class="lab-workspace">

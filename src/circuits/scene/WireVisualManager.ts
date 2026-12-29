@@ -36,6 +36,8 @@ export class WireVisualManager {
   private readonly rendered = new Map<string, RenderedWire>();
   private readonly convGeom = new THREE.ConeGeometry(0.066, 0.165, 10);
   private readonly elecGeom = new THREE.SphereGeometry(0.056, 10, 10);
+  private readonly dupontBootGeom = new THREE.BoxGeometry(0.086, 0.2, 0.086);
+  private readonly dupontPinGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.08, 8);
   private readonly convMat = new THREE.MeshBasicMaterial({ color: 0xffe600, toneMapped: false });
   private readonly elecMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
   private readonly dupontBootMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.48, metalness: 0.1 });
@@ -177,27 +179,32 @@ export class WireVisualManager {
     }
   }
 
-  /** Neat orthogonal-chamfered 3D DuPont jumper routing cleanly clearing component bodies! */
+  /** Collision-aware multi-tier 3D DuPont jumper routing that clears tall bodies & separates crossing wires! */
   private makeWireCurve(a: THREE.Vector3, b: THREE.Vector3, indexJitter = 0): THREE.CatmullRomCurve3 {
-    const laneLift = 0.38 + (indexJitter % 4) * 0.065;
-    const topY = Math.max(a.y, b.y) + laneLift;
     const dx = b.x - a.x;
     const dz = b.z - a.z;
+    const distXZ = Math.hypot(dx, dz);
+    // Longer wires arch higher over shorter jumpers & tall electrolytic caps/DIP ICs (5 vertical lanes)
+    const laneLift = 0.42 + (indexJitter % 5) * 0.082 + Math.min(0.28, distXZ * 0.032);
+    const topY = Math.max(a.y, b.y) + laneLift;
+    const latOffset = (((indexJitter % 3) - 1) * 0.065);
 
     const pRiseA = new THREE.Vector3(a.x, topY, a.z);
     const pRiseB = new THREE.Vector3(b.x, topY, b.z);
 
-    if (Math.abs(dx) < 0.2 || Math.abs(dz) < 0.2) {
-      const mid = new THREE.Vector3((a.x + b.x) * 0.5, topY + 0.08, (a.z + b.z) * 0.5);
+    if (Math.abs(dx) < 0.22 || Math.abs(dz) < 0.22) {
+      const midX = (a.x + b.x) * 0.5 + (Math.abs(dx) < 0.22 ? latOffset : 0);
+      const midZ = (a.z + b.z) * 0.5 + (Math.abs(dz) < 0.22 ? latOffset : 0);
+      const mid = new THREE.Vector3(midX, topY + 0.1, midZ);
       return new THREE.CatmullRomCurve3([a.clone(), pRiseA, mid, pRiseB, b.clone()], false, 'catmullrom', 0.25);
     }
 
-    // Clean L-bend corner following breadboard X/Z grid lanes with smooth rounded fillet!
-    const elbowX = indexJitter % 2 === 0 ? b.x : a.x;
-    const elbowZ = indexJitter % 2 === 0 ? a.z : b.z;
+    // Clean L-bend corner following breadboard X/Z grid lanes with slight lateral spread to avoid overlapping wires
+    const elbowX = (indexJitter % 2 === 0 ? b.x : a.x) + latOffset;
+    const elbowZ = (indexJitter % 2 === 0 ? a.z : b.z) - latOffset;
     const corner = new THREE.Vector3(elbowX, topY, elbowZ);
-    const preCorner = pRiseA.clone().lerp(corner, 0.82);
-    const postCorner = corner.clone().lerp(pRiseB, 0.18);
+    const preCorner = pRiseA.clone().lerp(corner, 0.8);
+    const postCorner = corner.clone().lerp(pRiseB, 0.2);
 
     return new THREE.CatmullRomCurve3(
       [a.clone(), pRiseA, preCorner, corner, postCorner, pRiseB, b.clone()],
@@ -252,13 +259,11 @@ export class WireVisualManager {
       hitMesh.userData.wireId = wire.id;
       group.add(hitMesh);
 
-      // Authentic molded black DuPont square jumper pin housings + gold insertion pins at both ends!
-      const bootGeom = new THREE.BoxGeometry(0.086, 0.2, 0.086);
-      const pinGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.08, 8);
+      // Shared DuPont square jumper housings + gold insertion pins (zero geometry leak on wire edits!)
       for (const pt of [pA, pB]) {
-        const pinTip = new THREE.Mesh(pinGeom, this.ferruleMat);
+        const pinTip = new THREE.Mesh(this.dupontPinGeom, this.ferruleMat);
         pinTip.position.copy(pt).add(new THREE.Vector3(0, 0.04, 0));
-        const boot = new THREE.Mesh(bootGeom, this.dupontBootMat);
+        const boot = new THREE.Mesh(this.dupontBootGeom, this.dupontBootMat);
         boot.position.copy(pt).add(new THREE.Vector3(0, 0.16, 0));
         group.add(pinTip, boot);
       }

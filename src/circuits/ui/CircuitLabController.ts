@@ -412,6 +412,7 @@ export class CircuitLabController {
         <button class="inst-pill" data-open-tool="diag">诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
         <button class="inst-pill" data-open-tool="analysis" title="6种可视化电路分析模式、交流小信号、节点KCL与运放虚短动态解释">🔬 分析</button>
         <button class="inst-pill" data-open-tool="manual">实验手册</button>
+        <button class="inst-pill hidden" id="cl-pill-exam" data-open-tool="exam" title="返回正在进行的随机考核试卷">📝 考卷</button>
         <button class="inst-pill" id="cl-btn-knowledge" title="查看 36 种电子元件实拍图、3D模型与原理知识卡片">📖 百科</button>
         <button class="inst-pill" id="cl-btn-profile" title="打开本地学习档案：进度、成绩、错题本与薄弱知识点">📊 档案</button>
         <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
@@ -1366,6 +1367,7 @@ export class CircuitLabController {
     if (mode === 'study') {
       this.activeExamPaper = null;
       this.examResult = null;
+      this.rootEl.querySelector('#cl-pill-exam')?.classList.add('hidden');
       this.renderExperimentManual(this.activeExperiment);
       // Focus left drawer on 28 Experiments
       this.rootEl.querySelector<HTMLButtonElement>('[data-left-tab="experiments"]')?.click();
@@ -1373,13 +1375,20 @@ export class CircuitLabController {
     } else if (mode === 'free') {
       this.activeExamPaper = null;
       this.examResult = null;
+      this.rootEl.querySelector('#cl-pill-exam')?.classList.add('hidden');
       this.activeChallenge = null;
       this.challengeHudEl.classList.add('hidden');
       this.rootEl.querySelector<HTMLButtonElement>('[data-left-tab="library"]')?.click();
       this.renderFreeLabPanel();
       this.setOpenTool('free');
     } else {
-      this.startNewRandomExam();
+      // Preserve in-progress exam when student returns from DMM/Scope/Manual!
+      if (this.activeExamPaper && !this.examResult) {
+        this.rootEl.querySelector('#cl-pill-exam')?.classList.remove('hidden');
+        this.setOpenTool('exam');
+      } else {
+        this.startNewRandomExam();
+      }
     }
   }
 
@@ -1495,6 +1504,7 @@ export class CircuitLabController {
     // Lock manual answers while exam is active
     this.manualBodyEl.innerHTML = `<div class="exam-lock-box">🔒 <b>考试进行中</b><p>为保证真实考核效果，实验步骤与思考题参考解析已在考试期间锁定。请独立使用万用表/示波器实测并完成操作，交卷后自动解锁解析！</p></div>`;
     this.renderExamPanel();
+    this.rootEl.querySelector('#cl-pill-exam')?.classList.remove('hidden');
     this.setOpenTool('exam');
   }
 

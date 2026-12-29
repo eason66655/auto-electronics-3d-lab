@@ -1537,8 +1537,8 @@ export class CircuitSolver {
           pinCurrents.in_p = iIn;
           pinCurrents.in_n = -iIn;
           pinCurrents.out = -iOut;
-          pinCurrents.vcc = iQ + Math.max(0, iOut);
-          pinCurrents.gnd = -(iQ + Math.max(0, -iOut));
+          pinCurrents.vcc = iQ;
+          pinCurrents.gnd = -(iQ - iOut);
           current = iOut;
           const vDropStage = iOut >= 0 ? Math.max(0, vcc - pinVoltages.out) : Math.max(0, pinVoltages.out - gnd);
           power = Math.abs(vRailSpan * iQ) + Math.abs(vDropStage * iOut);
@@ -1570,8 +1570,8 @@ export class CircuitSolver {
           const iOut = (vIdeal - pinVoltages.out) / 25;
           const iQ = vSpan / 15000;
           pinCurrents.out = -iOut;
-          pinCurrents.vcc = iQ + Math.max(0, iOut);
-          pinCurrents.gnd = -(iQ + Math.max(0, -iOut));
+          pinCurrents.vcc = iQ;
+          pinCurrents.gnd = -(iQ - iOut);
           current = iOut;
           power = Math.abs(vSpan * iQ) + Math.abs((vIdeal - pinVoltages.out) * iOut);
           statusText = hi ? `输出高 (${pinVoltages.out.toFixed(2)}V · ${(iOut * 1000).toFixed(1)}mA)` : `输出低 (${pinVoltages.out.toFixed(2)}V)`;

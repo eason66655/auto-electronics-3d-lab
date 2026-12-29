@@ -139,6 +139,42 @@ function bootstrap(): void {
     }
   });
 
+  // Stage 7: Focus Experiment Mode & Fullscreen Lab View (auto-resizes all Three.js canvases)
+  const btnFocus = document.getElementById('btn-focus-mode');
+  const btnExitFocus = document.getElementById('btn-exit-focus');
+  const focusPill = document.getElementById('focus-exit-pill');
+  const btnFs = document.getElementById('btn-fullscreen');
+  const btnFocusFs = document.getElementById('btn-focus-fullscreen');
+
+  const setFocusMode = (enabled: boolean) => {
+    document.body.classList.toggle('focus-lab-mode', enabled);
+    if (btnFocus) btnFocus.dataset.active = String(enabled);
+    focusPill?.classList.toggle('hidden', !enabled);
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 180);
+  };
+
+  btnFocus?.addEventListener('click', () => {
+    setFocusMode(!document.body.classList.contains('focus-lab-mode'));
+  });
+  btnExitFocus?.addEventListener('click', () => setFocusMode(false));
+
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => { /* ignore */ });
+    } else {
+      document.exitFullscreen?.().catch(() => { /* ignore */ });
+    }
+  };
+  btnFs?.addEventListener('click', toggleFullscreen);
+  btnFocusFs?.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', () => {
+    const isFs = Boolean(document.fullscreenElement);
+    if (btnFs) btnFs.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
+    if (btnFocusFs) btnFocusFs.textContent = isFs ? '✕ 退出全屏' : '⛶ 全屏';
+    requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+  });
+
   engine.start();
 }
 

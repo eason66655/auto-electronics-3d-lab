@@ -145,12 +145,13 @@ export class CircuitLabEngine {
     this.camera.position.set(0.0, 9.6, 8.6);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
+    this.renderer.domElement.style.touchAction = 'none';
     container.insertBefore(this.renderer.domElement, labelLayer);
 
     this.labelRenderer = new CSS2DRenderer({ element: labelLayer });
@@ -218,7 +219,7 @@ export class CircuitLabEngine {
     const key = new THREE.DirectionalLight(0xfff9ee, 2.55);
     key.position.set(4.5, 13.5, 6.2);
     key.castShadow = true;
-    key.shadow.mapSize.set(2048, 2048);
+    key.shadow.mapSize.set(1536, 1536);
     key.shadow.camera.left = -9;
     key.shadow.camera.right = 9;
     key.shadow.camera.top = 7;

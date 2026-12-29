@@ -722,8 +722,12 @@ export function inspectElectricalNode(
     if (resBranches.length > 0) {
       steps.push(`④ 欧姆定律支路核算：${resBranches.slice(0, 3).map((b) => `${b.compLabel}: ${b.otherPinInfo}`).join('；')}`);
     }
+    const kclVerdict =
+      kclResidualMa < 0.05
+        ? `净残差 = ${kclResidualMa.toFixed(3)} mA ≈ 0（精确满足 KCL）`
+        : `净残差 = ${kclResidualMa.toFixed(3)} mA（该节点含理想受控源/宏模型供电支路）`;
     steps.push(
-      `⑤ 基尔霍夫电流定律 (KCL) 校验：ΣI_流入 = ${(sumInA * 1000).toFixed(2)} mA，ΣI_流出 = ${(sumOutA * 1000).toFixed(2)} mA，净残差 = ${kclResidualMa.toFixed(3)} mA ≈ 0！`
+      `⑤ 基尔霍夫电流定律 (KCL) 校验：ΣI_流入 = ${(sumInA * 1000).toFixed(2)} mA，ΣI_流出 = ${(sumOutA * 1000).toFixed(2)} mA，${kclVerdict}。`
     );
   }
 

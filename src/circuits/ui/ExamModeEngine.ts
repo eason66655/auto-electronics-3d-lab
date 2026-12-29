@@ -56,7 +56,7 @@ export interface ExamGradeResult {
 export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   {
     id: 'q_led_limit',
-    expId: 'exp_01_led_basic',
+    expId: 'exp_01_led',
     topic: '直流基础与限流计算',
     question: '在 12V 汽车电源驱动 Vf=2.0V、额定电流 20mA 的红色 LED 时，限流电阻最合理选值为？',
     options: ['50 Ω', '510 Ω', '10 kΩ', '不需要电阻直接并联'],
@@ -74,7 +74,7 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   },
   {
     id: 'q_rc_tau',
-    expId: 'exp_03_rc_charge',
+    expId: 'exp_03_rc',
     topic: 'RC 动态充放电',
     question: 'RC 串联电路从 0V 开始接 10V 直流电，当电阻 R=1kΩ、电容 C=220μF 时，经过一个时间常数 τ=0.22s 后电容电压约为？',
     options: ['5.00 V (50%)', '6.32 V (63.2%)', '8.65 V (86.5%)', '10.0 V (100%)'],
@@ -92,7 +92,7 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   },
   {
     id: 'q_ntc_alarm',
-    expId: 'exp_12_sensor_conditioning',
+    expId: 'exp_12_sensor_cond',
     topic: '汽车传感器信号调理',
     question: '汽车发动机 NTC 负温度系数水温传感器，当冷却液温度从 25℃ 升至 95℃ 时，其阻值和下拉分压点电压如何变化？',
     options: ['阻值增大，分压升高', '阻值急剧减小，分压降低', '阻值不变，电流不变', '阻值先升后降'],
@@ -124,7 +124,7 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   },
   {
     id: 'q_follower',
-    expId: 'exp_16_voltage_follower',
+    expId: 'exp_16_follower',
     topic: '运算放大器线性应用',
     question: '汽车氧传感器高内阻信号进入 ECU 采样前常加“电压跟随器”，其核心作用是？',
     options: ['将电压放大 10 倍', '极高输入阻抗与极低输出阻抗实现阻抗变换和缓冲隔离', '将直流变为交流', '把正电压变成负电压'],
@@ -151,7 +151,7 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   },
   {
     id: 'q_bjt_distortion',
-    expId: 'exp_23_distortion',
+    expId: 'exp_23_bjt_distortion',
     topic: '三极管放大电路与静态工作点',
     question: '在 NPN 共射放大器输出端观察到正弦波的【顶部被削平】，这通常属于哪种失真、应如何调整静态基极偏置电流 IbQ？',
     options: ['饱和失真，应减小 IbQ', '截止失真，Q 点偏低，应适当增大 IbQ 抬高工作点', '交越失真，应换二极管', '高频衰减，应增大电容'],
@@ -210,7 +210,7 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
   },
   {
     id: 'q_relay_auto',
-    expId: 'exp_13_auto_relay',
+    expId: 'exp_13_relay',
     topic: '汽车继电器与功率驱动',
     question: '汽车四脚/五脚继电器中，85/86 引脚与 30/87 引脚的功能划分是？',
     options: [
@@ -240,17 +240,17 @@ export const EXAM_MCQ_BANK: ExamMcqQuestion[] = [
 
 // Curated practical experiments that make clear, fair, automatically-gradable exam tasks!
 const PRACTICAL_EXAM_EXP_IDS = [
-  'exp_01_led_basic',
+  'exp_01_led',
   'exp_02_series_parallel',
   'exp_05_zener',
-  'exp_12_sensor_conditioning',
+  'exp_12_sensor_cond',
   'exp_15_inv_opamp',
-  'exp_16_voltage_follower',
+  'exp_16_follower',
   'exp_17_adder',
   'exp_18_subtractor',
   'exp_19_single_comp',
   'exp_21_bjt_ce',
-  'exp_25_bridge_rectifier',
+  'exp_25_full_bridge',
   'exp_27_rc_filter',
   'exp_28_logic_combo',
 ];
@@ -293,7 +293,7 @@ export function generateRandomExamPaper(rng: () => number = Math.random): ExamPa
     topic = `汽车故障诊断（${challenge.category}）`;
     objective = `故障现象：${challenge.symptom} 考核目标：${challenge.brief}`;
     measurementTip = '可使用万用表/示波器实测各测试点，定位故障后更换新件、补线或调整参数，无需提示直接交卷。';
-    primaryExpId = challenge.id.includes('09') ? 'exp_12_sensor_conditioning' : 'exp_13_auto_relay';
+    primaryExpId = challenge.id.includes('09') ? 'exp_12_sensor_cond' : 'exp_13_relay';
   } else if (roll < 0.78) {
     // 33% chance: Random wiring practical from analog/digital/basic experiments (stripped of wires!)
     practicalKind = 'wiring';
@@ -311,7 +311,7 @@ export function generateRandomExamPaper(rng: () => number = Math.random): ExamPa
   } else {
     // 22% chance: Random parameter-tuning practical (e.g. detune key resistor/potentiometer so student must recalibrate!)
     practicalKind = 'tuning';
-    const tunableIds = ['exp_01_led_basic', 'exp_12_sensor_conditioning', 'exp_15_inv_opamp', 'exp_21_bjt_ce'];
+    const tunableIds = ['exp_01_led', 'exp_12_sensor_cond', 'exp_15_inv_opamp', 'exp_21_bjt_ce'];
     const pickedId = pickRandom(tunableIds, rng);
     expSpec = ALL_EXPERIMENTS.find((e) => e.id === pickedId) ?? ALL_EXPERIMENTS[0];
     initialDoc = JSON.parse(JSON.stringify(expSpec.circuit)) as CircuitDocument;

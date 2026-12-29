@@ -172,10 +172,31 @@ export function analyzeCircuitDiagnostics(
       }
     }
 
-    // 7. BJT (NPN / PNP) PIN CONNECTION CHECKS (Pedagogical Tips)
+    // 7. BJT (NPN / PNP) PIN CONNECTION & OVERCURRENT CHECKS
     if (comp.type === 'npn' || comp.type === 'pnp') {
       const baseDeg = nodeDegree.get(pins.b) ?? 0;
       const vce = rt.pinVoltages.c - rt.pinVoltages.e;
+      const ibMa = Math.abs(rt.pinCurrents?.b ?? 0) * 1000;
+      const icMa = Math.abs(rt.pinCurrents?.c ?? 0) * 1000;
+      if (ibMa > 50) {
+        push({
+          id: `over_bjt_ib_${comp.id}`,
+          severity: 'overlimit',
+          title: `三极管基极严重过流：缺少限流电阻 (${comp.label})`,
+          reason: `实测基极电流 Ib = ${ibMa.toFixed(1)} mA（远超小功率三极管安全基极上限 50 mA），发射结将瞬间烧毁！`,
+          suggestion: '务必在基极 B 串联限流/偏置电阻（如 4.7kΩ–47kΩ），严禁将基极直接跨接电源正极。',
+          componentId: comp.id,
+        });
+      } else if (icMa > 800) {
+        push({
+          id: `over_bjt_ic_${comp.id}`,
+          severity: 'overlimit',
+          title: `三极管集电极过流风险 (${comp.label})`,
+          reason: `实测集电极电流 Ic = ${icMa.toFixed(0)} mA，超过常规小功率 BJT 额定上限 (500–800 mA)。`,
+          suggestion: '增大集电极负载电阻 Rc，或改用大电流功率 MOSFET 驱动重载。',
+          componentId: comp.id,
+        });
+      }
       if (baseDeg <= 1 && (nodeDegree.get(pins.c) ?? 0) > 1 && (nodeDegree.get(pins.e) ?? 0) > 1) {
         push({
           id: `tip_bjt_base_${comp.id}`,
