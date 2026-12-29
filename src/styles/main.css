@@ -3825,3 +3825,174 @@ input[type='range']:disabled {
 .qa-ans-details summary { cursor: pointer; color: #38bdf8; font-size: 11px; user-select: none; }
 .qa-a { margin: 5px 0 0; padding: 6px 8px; border-radius: 6px; background: rgba(14, 165, 233, 0.1); border-left: 2px solid #38bdf8; color: #cbd5e1; font-size: 11.2px; line-height: 1.5; }
 .solver-scope-details summary { cursor: pointer; font-size: 11.6px; color: #94a3b8; font-weight: 600; }
+
+/* ================= STAGE 4: 6-MODE VISUAL ANALYSIS, NODE KCL & OP-AMP VIRTUAL SHORT ================= */
+.an-wrap { display: flex; flex-direction: column; gap: 9px; user-select: text; }
+.an-mode-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+.an-mode-desc {
+  font-size: 11px;
+  color: #7dd3fc;
+  background: rgba(14, 165, 233, 0.09);
+  border: 1px solid rgba(56, 189, 248, 0.22);
+  border-radius: 7px;
+  padding: 6px 8px;
+  line-height: 1.45;
+}
+.an-card {
+  background: rgba(7, 13, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 9px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.an-card-title { font-size: 12px; font-weight: 700; color: #f1f5f9; }
+.an-card-head-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.an-node-select {
+  background: #0b1322;
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  border-radius: 6px;
+  padding: 3px 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+.an-mini-list { margin: 0; padding-left: 16px; font-size: 11.2px; color: #cbd5e1; line-height: 1.5; }
+.an-note { margin: 0; font-size: 10.8px; color: #94a3b8; line-height: 1.48; }
+.an-subhead { font-size: 11px; font-weight: 600; color: #94a3b8; margin-top: 2px; }
+
+.an-freq-grid { display: grid !important; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.an-slider-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 11px; color: #cbd5e1; }
+.an-slider-row input { flex: 1; }
+.an-ac-gain-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(6, 182, 212, 0.14);
+  border: 1px solid rgba(34, 211, 238, 0.35);
+  font-size: 11.2px;
+}
+.an-ac-gain-strip strong { font-family: var(--font-mono); color: #67e8f9; font-size: 12px; }
+.an-role-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 3px 6px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.72);
+  font-size: 11px;
+}
+.an-role-row small { width: 100%; color: #94a3b8; font-size: 10.2px; line-height: 1.4; }
+.an-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-family: var(--font-mono);
+  background: rgba(56, 189, 248, 0.16);
+  color: #7dd3fc;
+}
+.an-badge.ok, .an-badge.kind-short_gnd { background: rgba(34, 197, 94, 0.18); color: #86efac; }
+.an-badge.warn, .an-badge.kind-open { background: rgba(245, 158, 11, 0.18); color: #fcd34d; }
+.an-badge.danger { background: rgba(239, 68, 68, 0.22); color: #fca5a5; }
+.an-badge.kind-reactive { background: rgba(6, 182, 212, 0.18); color: #67e8f9; }
+.an-badge.kind-active_model { background: rgba(168, 85, 247, 0.2); color: #d8b4fe; }
+
+.an-opamp-item {
+  padding: 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  background: rgba(34, 197, 94, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.an-opamp-item.forbidden {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.07);
+}
+.an-opamp-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 11.5px; }
+.an-opamp-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+  font-size: 10.6px;
+  font-family: var(--font-mono);
+  color: #cbd5e1;
+}
+.an-opamp-metrics b { color: #f8fafc; }
+.an-opamp-exp { margin: 0; font-size: 11px; color: #cbd5e1; line-height: 1.48; }
+.an-forbid-banner {
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(220, 38, 38, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.45;
+}
+
+.an-legend-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  text-align: center;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #9333ea 0%, #2563eb 33%, #10b981 66%, #ef4444 100%);
+  color: #fff;
+}
+
+.an-node-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.85);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+.an-node-v b { color: #38bdf8; font-size: 12.5px; }
+.an-kcl-ok { color: #34d399; font-size: 10.4px; }
+.an-branch-list { display: flex; flex-direction: column; gap: 4px; }
+.an-branch-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 6px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.65);
+  font-size: 11px;
+}
+.an-br-i { font-family: var(--font-mono); font-size: 10.6px; color: #94a3b8; }
+.an-br-i.in { color: #34d399; }
+.an-br-i.out { color: #f59e0b; }
+.an-br-sub { width: 100%; font-size: 10px; color: #94a3b8; font-family: var(--font-mono); }
+.an-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(14, 165, 233, 0.08);
+  border-left: 2px solid #38bdf8;
+  font-size: 10.8px;
+  color: #cbd5e1;
+  line-height: 1.48;
+}
+
+.an-heat-row { display: flex; flex-direction: column; gap: 3px; font-size: 11px; }
+.an-heat-top { display: flex; justify-content: space-between; font-family: var(--font-mono); }
+.an-heat-top small { color: #94a3b8; font-family: sans-serif; }
+.an-heat-bar { height: 6px; border-radius: 999px; background: rgba(30, 41, 59, 0.9); overflow: hidden; }
+.an-heat-fill { height: 100%; border-radius: 999px; background: #38bdf8; }
+.an-heat-row.heat-warm .an-heat-fill { background: #facc15; }
+.an-heat-row.heat-hot .an-heat-fill { background: #f97316; }
+.an-heat-row.heat-overlimit .an-heat-fill { background: #ef4444; }

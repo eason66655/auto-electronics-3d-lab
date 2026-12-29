@@ -1,3 +1,8 @@
+import {
+  analyzeOpAmps,
+  inspectElectricalNode,
+  solveACSmallSignal,
+} from '../analysis/CircuitAnalysisEngine.ts';
 import { ALL_EXPERIMENTS } from '../catalog/allExperiments.ts';
 import { ANALOG_EXPERIMENTS_CATALOG } from '../catalog/analogExperimentsCatalog.ts';
 import { EXPERIMENT_ANSWERS, gradeExperimentWork } from '../catalog/experimentGrading.ts';
@@ -455,6 +460,48 @@ function runAllTests(): void {
       assert(grade.score >= 85, `Preset ${exp.id} graded unexpectedly low: ${grade.score} (${grade.summary})`);
     }
     results.push(`PASS All 28 Experiments Auto-Grader & Q&A Answer Bank (28/28 presets >= 85/100)`);
+  }
+
+  // 18. Stage 4 Verification: Complex AC Small-Signal, Hybrid-Pi BJT, Op-Amp Virtual-Short Guard & Node KCL
+  {
+    const byId = (id: string) => ALL_EXPERIMENTS.find((e) => e.id === id)!;
+    // 18a. Complex AC Small-Signal on Exp 27 RC Filter at exact fc = 7.234Hz -> |H| = 0.7071, phase = -45° / +45°!
+    const d27 = cloneDoc(byId('exp_27_rc_filter').circuit);
+    const dc27 = new CircuitSolver().solveDCOperatingPoint(d27, defaultPsu());
+    const ac27 = solveACSmallSignal(d27, dc27, 7.2343, defaultPsu(), { enabled: true, waveform: 'sine', frequency: 7.2343, amplitude: 1.0, dcOffset: 0, dutyCycle: 50 });
+    assert(ac27.converged && Boolean(ac27.summaryGain), 'AC small-signal failed on Exp 27');
+    assert(Math.abs(ac27.summaryGain!.gainMag - 0.7071) < 0.015, `RC LPF AC |H| at fc expected 0.707, got ${ac27.summaryGain!.gainMag.toFixed(4)}`);
+    assert(Math.abs(ac27.summaryGain!.phaseDiffDeg - -45.0) < 1.5, `RC LPF AC phase at fc expected -45°, got ${ac27.summaryGain!.phaseDiffDeg.toFixed(1)}°`);
+
+    // 18b. Complex AC Small-Signal on Exp 21 BJT CE Amp at midband 1000Hz: DC VCC shorted to AC GND + hybrid-pi gain ~124x, phase ~-180°!
+    const d21 = cloneDoc(byId('exp_21_bjt_ce').circuit);
+    const dc21 = new CircuitSolver().solveDCOperatingPoint(d21, defaultPsu());
+    const ac21 = solveACSmallSignal(d21, dc21, 1000, defaultPsu(), { enabled: true, waveform: 'sine', frequency: 1000, amplitude: 0.02, dcOffset: 0, dutyCycle: 50 });
+    assert(ac21.converged && ac21.bjtModels.length === 1 && ac21.bjtModels[0].region.includes('有效'), 'BJT hybrid-pi AC model failed');
+    assert((ac21.summaryGain?.gainMag ?? 0) > 100 && Math.abs(Math.abs(ac21.summaryGain!.phaseDiffDeg) - 180) < 5, `CE AC gain/phase failed: ${JSON.stringify(ac21.summaryGain)}`);
+
+    // 18c. Op-Amp Virtual Short Guard: VALID in linear Exp 15, FORBIDDEN when saturated or in Exp 20 Comparator!
+    const d15 = cloneDoc(byId('exp_15_inv_opamp').circuit);
+    const sp15Lin = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 2.0 });
+    const oaLin = analyzeOpAmps(d15, sp15Lin)[0];
+    assert(oaLin.virtualShortValid && oaLin.virtualOpenValid && !oaLin.forbiddenWarning, 'Linear OpAmp must satisfy Virtual Short');
+
+    const sp15Sat = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 9.0 });
+    const oaSat = analyzeOpAmps(d15, sp15Sat)[0];
+    assert(!oaSat.virtualShortValid && Boolean(oaSat.forbiddenWarning), 'Saturated OpAmp MUST forbid Virtual Short!');
+
+    const d20 = cloneDoc(byId('exp_20_hysteresis_comp').circuit);
+    const sp20 = new CircuitSolver().step(d20, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 2.0 });
+    const oaComp = analyzeOpAmps(d20, sp20)[0];
+    assert(!oaComp.virtualShortValid && Boolean(oaComp.forbiddenWarning), 'Comparator/Schmitt MUST forbid Virtual Short!');
+
+    // 18d. Node KCL Inspector on Exp 02 mid-node A (6.00V, 6.00mA in = 6.00mA out, residual < 0.01mA)
+    const d02 = cloneDoc(byId('exp_02_series_parallel').circuit);
+    const sp02 = new CircuitSolver().step(d02, 0.002, defaultPsu(), defaultGen());
+    const nMid = sp02.endpointToNode.get('pin:r1:2')!;
+    const nRep = inspectElectricalNode(nMid, d02, sp02);
+    assert(Math.abs(nRep.voltageV - 6.0) < 0.02 && nRep.kclResidualMa < 0.02, `Node KCL failed: V=${nRep.voltageV}, res=${nRep.kclResidualMa}`);
+    results.push(`PASS Stage 4 Analysis Engine: AC RC(${ac27.summaryGain!.gainMag.toFixed(3)}∠${ac27.summaryGain!.phaseDiffDeg.toFixed(1)}°), BJT Hybrid-π(${ac21.summaryGain!.gainMag.toFixed(1)}×), OpAmp Virtual-Short Guard & Node KCL(err=${nRep.kclResidualMa.toFixed(3)}mA)`);
   }
 
   console.log('\n=== CIRCUIT SOLVER PHYSICS VERIFICATION ===');

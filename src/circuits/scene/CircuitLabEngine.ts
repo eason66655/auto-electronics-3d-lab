@@ -14,6 +14,10 @@ import type {
   WireEndpoint,
   WireSegment,
 } from '../types';
+import {
+  type ACSmallSignalReport,
+  type AnalysisViewMode,
+} from '../analysis/CircuitAnalysisEngine';
 import { Breadboard3D } from './BreadboardBuilder';
 import {
   buildComponentVisual,
@@ -41,6 +45,7 @@ export interface CircuitEngineCallbacks {
   onViewModeChanged?: (isTopDown: boolean) => void;
   onWireModeChanged?: (wireMode: boolean) => void;
   onWiringStateChanged?: (active: boolean, startLabel?: string) => void;
+  onEndpointInspected?: (ep: WireEndpoint) => void;
 }
 
 /**
@@ -99,6 +104,10 @@ export class CircuitLabEngine {
   private rightDownClient = { x: 0, y: 0 };
   private wireStartDownClient = { x: 0, y: 0 };
   private labelsVisible = true;
+  private analysisMode: AnalysisViewMode = 'normal';
+  private activeAcReport: ACSmallSignalReport | null = null;
+  private readonly heatHalos = new Map<string, { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }>();
+  private readonly heatGroup = new THREE.Group();
   private topDownMode = false;
   private camAnim: {
     startPos: THREE.Vector3;
@@ -178,6 +187,7 @@ export class CircuitLabEngine {
     this.scene.add(this.wiresVisual.flowGroup);
     this.scene.add(this.wiresVisual.probeGroup);
     this.scene.add(this.effects.group);
+    this.scene.add(this.heatGroup);
 
     // Selection halo ring around selected component
     this.selectionRing = new THREE.Mesh(
@@ -360,6 +370,20 @@ export class CircuitLabEngine {
 
   public setVoltageHeatmap(enabled: boolean): void {
     this.wiresVisual.setVoltageHeatmap(enabled);
+  }
+
+  public setAnalysisMode(mode: AnalysisViewMode, acReport?: ACSmallSignalReport | null): void {
+    this.analysisMode = mode;
+    this.activeAcReport = acReport ?? null;
+    const acMags = acReport ? new Map<number, number>(Array.from(acReport.nodes.entries()).map(([k, v]) => [k, v.mag])) : null;
+    this.wiresVisual.setAnalysisMode(mode, acMags);
+    if (mode !== 'power_heat') {
+      for (const h of this.heatHalos.values()) h.mesh.visible = false;
+    }
+    if (mode !== 'dc_path') {
+      for (const vis of this.visuals.values()) vis.root.scale.setScalar(1.0);
+    }
+    this.refreshPinOverlays();
   }
 
   public setLabelsVisible(visible: boolean): void {
@@ -733,6 +757,12 @@ export class CircuitLabEngine {
       this.componentGroup.add(vis.root);
     }
     this.effects.clear();
+    for (const h of this.heatHalos.values()) {
+      this.heatGroup.remove(h.mesh);
+      h.mesh.geometry.dispose();
+      h.mat.dispose();
+    }
+    this.heatHalos.clear();
     this.rebuildWires();
     this.refreshPinOverlays();
   }
@@ -960,6 +990,10 @@ export class CircuitLabEngine {
           const slot = this.pendingProbeSlot;
           this.setPendingProbeSlot(null);
           this.callbacks.onProbeAttached(slot, epHit.ep);
+          return;
+        }
+        if (this.analysisMode === 'node_voltage' && !this.wireMode && !this.pendingWireStart) {
+          this.callbacks.onEndpointInspected?.(epHit.ep);
           return;
         }
         if (!this.pendingWireStart) {
@@ -1249,7 +1283,50 @@ export class CircuitLabEngine {
     if (snap) {
       for (const comp of this.doc.components) {
         const vis = this.visuals.get(comp.id);
-        if (vis) vis.updateDynamic(comp, snap.components.get(comp.id));
+        const rt = snap.components.get(comp.id);
+        if (vis) {
+          vis.updateDynamic(comp, rt);
+          // Apply Stage 4 3D Analysis Visual Overlays cleanly without breaking normal PBR mode
+          const valEl = vis.labelEl.querySelector('.cpt-val');
+          if (this.analysisMode === 'dc_path') {
+            const isCap = comp.type === 'capacitor' || comp.type === 'electrolytic_cap';
+            const isAc = comp.type === 'ac_source';
+            vis.root.scale.setScalar(isCap || isAc ? 0.84 : 1.0);
+            if (valEl && isCap) valEl.textContent = '直流开路';
+            else if (valEl && isAc) valEl.textContent = 'AC=0V';
+          } else if (this.analysisMode === 'ac_small_signal' && this.activeAcReport) {
+            const role = this.activeAcReport.roles.get(comp.id);
+            if (valEl && role && role.visualKind !== 'normal') {
+              valEl.textContent = role.roleTag.slice(0, 14);
+            }
+          } else if (this.analysisMode === 'power_heat' && rt) {
+            if (valEl) {
+              valEl.textContent = rt.power >= 1 ? `${rt.power.toFixed(2)}W` : `${(rt.power * 1000).toFixed(1)}mW`;
+            }
+            const rated = comp.type === 'resistor' ? Number(comp.params.powerRating ?? 0.5) : comp.type === 'dc_motor' || comp.type === 'bulb' ? 12 : 0.6;
+            const ratio = Math.min(1.5, rt.power / Math.max(0.05, rated));
+            let halo = this.heatHalos.get(comp.id);
+            if (!halo) {
+              const mat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+              const mesh = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.62, 24), mat);
+              mesh.rotation.x = -Math.PI / 2;
+              this.heatGroup.add(mesh);
+              halo = { mesh, mat };
+              this.heatHalos.set(comp.id, halo);
+            }
+            halo.mesh.visible = rt.power > 0.002 && comp.type !== 'ground';
+            if (halo.mesh.visible) {
+              halo.mesh.position.set(vis.root.position.x, vis.root.position.y + 0.04, vis.root.position.z);
+              const pulse = 1 + Math.sin(now * 0.006) * 0.06 * Math.min(1, ratio);
+              halo.mesh.scale.setScalar((0.75 + Math.min(0.85, ratio * 0.7)) * pulse);
+              if (ratio > 1.0) halo.mat.color.setHex(0xff1e2d);
+              else if (ratio > 0.45) halo.mat.color.setHex(0xf97316);
+              else if (ratio > 0.12) halo.mat.color.setHex(0xfacc15);
+              else halo.mat.color.setHex(0x38bdf8);
+              halo.mat.opacity = 0.28 + Math.min(0.55, ratio * 0.45);
+            }
+          }
+        }
       }
       // Feed real electrical faults & overlimits into 3D smoke/spark particle emitter!
       for (const diag of snap.diagnostics) {

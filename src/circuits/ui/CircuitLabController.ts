@@ -1,4 +1,15 @@
 import { LabAudioEngine } from '../audio/LabAudioEngine';
+import { renderAnalysisPanelHtml } from '../analysis/AnalysisPanelRenderer';
+import {
+  analyzeOpAmps,
+  computePowerHeatRanking,
+  findComponentPrimaryNode,
+  findEndpointNode,
+  inspectElectricalNode,
+  solveACSmallSignal,
+  type ACSmallSignalReport,
+  type AnalysisViewMode,
+} from '../analysis/CircuitAnalysisEngine';
 import { garageCareer } from '../../game/GarageCareer';
 import {
   CHALLENGES_CATALOG,
@@ -62,7 +73,7 @@ const REPLACEABLE_TYPES = new Set<ComponentType>([
   'electrolytic_cap',
 ]);
 
-type FloatingToolId = 'dmm' | 'scope' | 'psu' | 'gen' | 'diag' | 'manual';
+type FloatingToolId = 'dmm' | 'scope' | 'psu' | 'gen' | 'diag' | 'manual' | 'analysis';
 type ChallengeFilter = 'all' | '排故工单' | '动手搭线' | '综合挑战';
 
 /**
@@ -102,6 +113,12 @@ export class CircuitLabController {
   private activeCategoryFilter: ComponentCategory | 'all' = 'all';
   private searchQuery = '';
   private openTool: FloatingToolId | null = null;
+  private analysisMode: AnalysisViewMode = 'normal';
+  private acAnalysisFreqHz = 10;
+  private inspectedNodeId: number | null = 1;
+  private lastAcReport: ACSmallSignalReport | null = null;
+  private lastDcSnap: SimulationSnapshot | null = null;
+  private analysisBodyEl!: HTMLElement;
 
   // Track previous relay states & hazard state for real audio SFX triggers
   private readonly prevRelayStates = new Map<string, boolean>();
@@ -176,6 +193,7 @@ export class CircuitLabController {
     this.diagListEl = rootEl.querySelector('#cl-diag-list')!;
     this.diagBadgeEl = rootEl.querySelector('#cl-diag-count')!;
     this.manualBodyEl = rootEl.querySelector('#cl-manual-body')!;
+    this.analysisBodyEl = rootEl.querySelector('#cl-analysis-body')!;
     this.hoverHintEl = rootEl.querySelector('#cl-hover-hint')!;
     this.challengeHudEl = rootEl.querySelector('#cl-challenge-hud')!;
 
@@ -213,6 +231,14 @@ export class CircuitLabController {
       onViewModeChanged: (isTopDown) => this.syncViewModeButton(isTopDown),
       onWireModeChanged: (wireMode) => this.syncWireModeUi(wireMode),
       onWiringStateChanged: (active, startLabel) => this.updateWiringBanner(active, startLabel),
+      onEndpointInspected: (ep) => {
+        const nId = findEndpointNode(this.engine.getDocument(), ep);
+        if (nId !== null) {
+          this.inspectedNodeId = nId;
+          this.setOpenTool('analysis');
+          this.refreshAnalysisPanel();
+        }
+      },
     });
 
     this.renderLibrary();
@@ -330,6 +356,7 @@ export class CircuitLabController {
         <button class="inst-pill" data-open-tool="psu"><i class="inst-led amber"></i>稳压电源</button>
         <button class="inst-pill" data-open-tool="gen"><i class="inst-led violet"></i>信号源</button>
         <button class="inst-pill" data-open-tool="diag">诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
+        <button class="inst-pill" data-open-tool="analysis" title="6种可视化电路分析模式、交流小信号、节点KCL与运放虚短动态解释">🔬 分析</button>
         <button class="inst-pill" data-open-tool="manual">实验手册</button>
         <button class="inst-pill" id="cl-btn-knowledge" title="查看 36 种电子元件实拍图、3D模型与原理知识卡片">📖 百科</button>
         <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
@@ -491,6 +518,15 @@ export class CircuitLabController {
             <button class="tool-close-btn" data-close-tool="manual">✕</button>
           </div>
           <div id="cl-manual-body"></div>
+        </section>
+
+        <!-- 7. Visual Circuit Analysis Drawer (Stage 4: 6 Modes + AC Small Signal + Node KCL + Op-Amp Virtual Short) -->
+        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="analysis">
+          <div class="inst-head">
+            <span class="inst-title"><i class="inst-led emerald"></i>可视化电路分析与节点推导</span>
+            <button class="tool-close-btn" data-close-tool="analysis">✕</button>
+          </div>
+          <div id="cl-analysis-body"></div>
         </section>
       </div>
 
@@ -1232,8 +1268,16 @@ export class CircuitLabController {
         <span class="qb-title">导线 ${wire.id}</span>
         <span class="qb-metric" id="cl-qb-metric">${(ws?.nodeVoltage ?? 0).toFixed(2)}V · ${((ws?.current ?? 0) * 1000).toFixed(1)}mA</span>
         <div class="wire-swatch-row">${swatches}</div>
+        <button class="seg-btn" id="cl-qb-node" title="展开该节点电压与 KCL 支路计算过程">🔍 节点KCL</button>
         <button class="seg-btn danger" id="cl-qb-del">删除导线</button>
       `;
+      const wireNodeId = findEndpointNode(doc, wire.from);
+      if (wireNodeId !== null) this.inspectedNodeId = wireNodeId;
+      this.quickBarEl.querySelector('#cl-qb-node')?.addEventListener('click', () => {
+        if (wireNodeId !== null) this.inspectedNodeId = wireNodeId;
+        this.setOpenTool('analysis');
+        this.refreshAnalysisPanel();
+      });
       this.quickBarEl.querySelectorAll<HTMLButtonElement>('[data-qb-wcol]').forEach((b) => {
         b.addEventListener('click', () => {
           this.engine.updateSelectedWireColor(b.dataset.qbWcol!);
@@ -1338,6 +1382,7 @@ export class CircuitLabController {
       ${customControls ? `<div class="qb-controls">${customControls}</div>` : ''}
       <div class="qb-actions">
         <button class="seg-btn" id="cl-qb-kn" title="打开该元件的交互式知识卡片（实拍/3D/符号/万用表检测）">📖 知识卡</button>
+        <button class="seg-btn" id="cl-qb-cnode" title="查看该元件主节点的 KCL 电流方程与推导过程">🔍 查节点</button>
         ${canReplace ? `<button class="seg-btn qb-replace-btn" id="cl-qb-replace" title="用全新完好备件原地替换该元件（排故工单专用）">🔧 更换新件</button>` : ''}
         <button class="seg-btn" id="cl-qb-rot" title="旋转 90° (R)">↻</button>
         <button class="seg-btn danger" id="cl-qb-del" title="删除 (Del)">✕</button>
@@ -1409,6 +1454,11 @@ export class CircuitLabController {
     });
     this.quickBarEl.querySelector('#cl-qb-kn')?.addEventListener('click', () => {
       this.knowledgeModal.open(comp.type);
+    });
+    this.quickBarEl.querySelector('#cl-qb-cnode')?.addEventListener('click', () => {
+      this.inspectedNodeId = findComponentPrimaryNode(comp, doc);
+      this.setOpenTool('analysis');
+      this.refreshAnalysisPanel();
     });
     this.quickBarEl.querySelector('#cl-qb-rot')!.addEventListener('click', () => this.engine.rotateSelected());
     this.quickBarEl.querySelector('#cl-qb-del')!.addEventListener('click', () => this.engine.deleteSelected());
@@ -1508,6 +1558,9 @@ export class CircuitLabController {
       this.renderDiagnostics(snap);
       if (this.openTool === 'manual') {
         this.refreshManualFormulaTable(snap);
+      }
+      if (this.openTool === 'analysis') {
+        this.refreshAnalysisPanel();
       }
 
       // Evaluate active interactive challenge live!
@@ -1730,6 +1783,94 @@ export class CircuitLabController {
     this.hoverHintEl.classList.remove('hidden');
   }
 
+  private setAnalysisMode(mode: AnalysisViewMode): void {
+    this.analysisMode = mode;
+    const doc = this.engine.getDocument();
+    if (mode === 'dc_path' || mode === 'ac_small_signal') {
+      this.lastDcSnap = this.solver.solveDCOperatingPoint(doc, this.psu, this.sigGen);
+    }
+    if (mode === 'ac_small_signal') {
+      this.lastAcReport = solveACSmallSignal(doc, this.lastDcSnap!, this.acAnalysisFreqHz, this.psu, this.sigGen);
+    } else {
+      this.lastAcReport = null;
+    }
+    if (mode === 'node_voltage' && !this.voltageHeatmap) {
+      this.voltageHeatmap = true;
+      this.rootEl.querySelector('#cl-btn-heatmap')?.classList.add('active');
+    } else if (mode === 'normal' && this.voltageHeatmap) {
+      this.voltageHeatmap = false;
+      this.rootEl.querySelector('#cl-btn-heatmap')?.classList.remove('active');
+    }
+    this.engine.setAnalysisMode(mode, this.lastAcReport);
+    this.refreshAnalysisPanel();
+  }
+
+  private refreshAnalysisPanel(): void {
+    if (!this.analysisBodyEl) return;
+    const doc = this.engine.getDocument();
+    const snap = this.lastSnap;
+    if (!snap) return;
+
+    if (this.analysisMode === 'dc_path' || this.analysisMode === 'ac_small_signal') {
+      this.lastDcSnap = this.solver.solveDCOperatingPoint(doc, this.psu, this.sigGen);
+    }
+    if (this.analysisMode === 'ac_small_signal' && this.lastDcSnap) {
+      this.lastAcReport = solveACSmallSignal(doc, this.lastDcSnap, this.acAnalysisFreqHz, this.psu, this.sigGen);
+      this.engine.setAnalysisMode(this.analysisMode, this.lastAcReport);
+    }
+
+    const activeSnap = this.analysisMode === 'dc_path' && this.lastDcSnap ? this.lastDcSnap : snap;
+    const allNodeIds = Array.from(activeSnap.nodeVoltages.keys()).sort((a, b) => a - b);
+    if (this.inspectedNodeId === null || !activeSnap.nodeVoltages.has(this.inspectedNodeId)) {
+      this.inspectedNodeId = allNodeIds.length > 1 ? allNodeIds[1] : 0;
+    }
+
+    const nodeReport = inspectElectricalNode(
+      this.inspectedNodeId,
+      doc,
+      activeSnap,
+      this.lastDcSnap,
+      this.lastAcReport
+    );
+    const opAmps = analyzeOpAmps(doc, snap);
+    const powerRanking = computePowerHeatRanking(doc, snap);
+
+    // Avoid destroying active range drag while user slides frequency
+    const activeEl = document.activeElement;
+    if (activeEl && activeEl.id === 'cl-ac-freq-slider') return;
+
+    this.analysisBodyEl.innerHTML = renderAnalysisPanelHtml({
+      mode: this.analysisMode,
+      acFreqHz: this.acAnalysisFreqHz,
+      acReport: this.lastAcReport,
+      opAmps,
+      nodeReport,
+      allNodeIds,
+      powerRanking,
+      dcNodeCount: allNodeIds.length,
+    });
+
+    this.analysisBodyEl.querySelectorAll<HTMLButtonElement>('[data-analysis-mode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.setAnalysisMode(b.dataset.analysisMode as AnalysisViewMode);
+      });
+    });
+    this.analysisBodyEl.querySelectorAll<HTMLButtonElement>('[data-ac-freq]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.acAnalysisFreqHz = Number(b.dataset.acFreq);
+        this.setAnalysisMode('ac_small_signal');
+      });
+    });
+    this.analysisBodyEl.querySelector<HTMLInputElement>('#cl-ac-freq-slider')?.addEventListener('change', (e) => {
+      this.acAnalysisFreqHz = Number((e.target as HTMLInputElement).value);
+      this.setAnalysisMode('ac_small_signal');
+    });
+    this.analysisBodyEl.querySelector<HTMLSelectElement>('#cl-node-select')?.addEventListener('change', (e) => {
+      this.inspectedNodeId = Number((e.target as HTMLSelectElement).value);
+      this.refreshAnalysisPanel();
+    });
+  }
+
   private setDmmMode(mode: MultimeterMode): void {
     this.dmm.mode = mode;
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-mode]').forEach((b) => {
@@ -1789,6 +1930,7 @@ export class CircuitLabController {
       btn.addEventListener('click', () => {
         const id = btn.dataset.openTool as FloatingToolId;
         this.setOpenTool(this.openTool === id ? null : id);
+        if (this.openTool === 'analysis') this.refreshAnalysisPanel();
       });
     });
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-close-tool]').forEach((btn) => {

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { AnalysisViewMode } from '../analysis/CircuitAnalysisEngine';
 import type {
   CurrentFlowMode,
   SimulationSnapshot,
@@ -69,6 +70,8 @@ export class WireVisualManager {
 
   private flowMode: CurrentFlowMode = 'conventional';
   private voltageHeatmap = false;
+  private analysisMode: AnalysisViewMode = 'normal';
+  private acNodeMags: Map<number, number> | null = null;
   private selectedWireId: string | null = null;
 
   constructor() {
@@ -126,16 +129,38 @@ export class WireVisualManager {
 
   public setVoltageHeatmap(enabled: boolean): void {
     this.voltageHeatmap = enabled;
-    if (!enabled) {
+    if (!enabled && this.analysisMode !== 'node_voltage' && this.analysisMode !== 'ac_small_signal') {
       for (const rw of this.rendered.values()) {
         rw.tubeMat.color.set(rw.wire.color);
       }
     }
   }
 
+  public setAnalysisMode(mode: AnalysisViewMode, acNodeMags?: Map<number, number> | null): void {
+    this.analysisMode = mode;
+    this.acNodeMags = acNodeMags ?? null;
+    if (mode === 'normal' || mode === 'power_heat' || mode === 'current_flow' || mode === 'dc_path') {
+      if (!this.voltageHeatmap) {
+        for (const rw of this.rendered.values()) {
+          rw.tubeMat.color.set(rw.wire.color);
+        }
+      }
+    }
+    const beadScale = mode === 'current_flow' ? 1.38 : 1.0;
+    for (const rw of this.rendered.values()) {
+      for (const b of rw.convBeads) b.scale.setScalar(beadScale);
+      for (const b of rw.elecBeads) b.scale.setScalar(beadScale);
+    }
+  }
+
   private voltageToColor(v: number, out: THREE.Color): void {
-    // EveryCircuit-inspired intuitive potential color map:
-    // <= 0V: Cool Slate-Blue | 3.3V: Cyan | 5V: Emerald | 9V: Amber | >=12V: Vivid Coral-Red
+    // Bipolar potential color map:
+    // -12V: Deep Violet | 0V: Cool Slate-Blue | +5V: Emerald | +9V: Amber | >=+12V: Vivid Coral-Red
+    if (v < -0.15) {
+      const tn = THREE.MathUtils.clamp(-v / 12, 0, 1);
+      out.setRGB(0.22 + tn * 0.56, 0.25 - tn * 0.12, 0.88 + tn * 0.1);
+      return;
+    }
     const t = THREE.MathUtils.clamp(v / 12, 0, 1);
     if (t < 0.25) out.setRGB(0.18, 0.36 + t * 1.4, 0.85);
     else if (t < 0.5) out.setRGB(0.15, 0.72 + (t - 0.25) * 0.6, 0.85 - (t - 0.25) * 1.8);
@@ -367,7 +392,18 @@ export class WireVisualManager {
 
     for (const rw of this.rendered.values()) {
       const ws = snap.wires.get(rw.wire.id);
-      if (this.voltageHeatmap && ws) {
+      if (this.analysisMode === 'ac_small_signal' && this.acNodeMags) {
+        const epKey = rw.wire.from.kind === 'hole' ? `hole:${rw.wire.from.holeId}` : `pin:${rw.wire.from.componentId}:${rw.wire.from.pinId}`;
+        const nId = snap.endpointToNode.get(epKey) ?? 0;
+        const mag = this.acNodeMags.get(nId) ?? 0;
+        if (mag < 0.002) {
+          rw.tubeMat.color.setHex(0x10b981); // AC Ground / DC-shorted rail
+        } else {
+          const tn = THREE.MathUtils.clamp(Math.log10(mag * 50 + 1) / 2.2, 0, 1);
+          heatColor.setRGB(0.12 + tn * 0.86, 0.72 + tn * 0.18, 0.96 - tn * 0.72);
+          rw.tubeMat.color.copy(heatColor);
+        }
+      } else if ((this.voltageHeatmap || this.analysisMode === 'node_voltage') && ws) {
         this.voltageToColor(ws.nodeVoltage, heatColor);
         rw.tubeMat.color.copy(heatColor);
       }
