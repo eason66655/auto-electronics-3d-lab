@@ -523,11 +523,21 @@ export const COMPONENT_CATALOG: Record<ComponentType, ComponentDefinition> = {
       { id: 'gnd', label: '4:GND', localPos: [1.5 * P, 0.04, 1.5 * P], role: 'gnd' },
       { id: 'vcc', label: '8:VCC', localPos: [-1.5 * P, 0.04, -1.5 * P], role: 'vcc' },
     ],
-    defaultParams: { hysteresisMv: 20 },
+    defaultParams: { hysteresisMv: 40, outputStage: 'open_collector' },
     paramSchemas: [
-      { key: 'hysteresisMv', label: '迟滞窗口', unit: 'mV', type: 'number', min: 0, max: 500, step: 10 },
+      { key: 'hysteresisMv', label: '迟滞总窗口 ΔV_H (半宽±ΔV/2)', unit: 'mV', type: 'number', min: 0, max: 500, step: 5 },
+      {
+        key: 'outputStage',
+        label: '输出级结构',
+        unit: '',
+        type: 'select',
+        options: [
+          { value: 'open_collector', label: '开集电极 OC (LM393，需上拉)' },
+          { value: 'push_pull', label: '推挽输出 (Push-Pull)' },
+        ],
+      },
     ],
-    simulationNote: '采用推挽轨到轨行为级比较模型（便于直接驱动 LED 报警演示）。',
+    simulationNote: '支持 TI LM393 真实开集电极（OC，低电平 R_sat=12Ω 灌流，高电平高阻需外接上拉电阻）与推挽输出双模式；迟滞参数为总窗口 ΔV_H（半宽 ±ΔV_H/2）。',
   },
 
   logic_gate: {

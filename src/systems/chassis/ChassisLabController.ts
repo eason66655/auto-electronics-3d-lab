@@ -1,4 +1,6 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { attachPanelResizer } from '../../ui/PanelResizer';
+import { icon } from '../../ui/icons';
 import { autoSound } from '../../game/AutoSoundEngine';
 import { garageCareer } from '../../game/GarageCareer';
 import { repairJuice } from '../../game/RepairJuiceFX';
@@ -111,8 +113,10 @@ export class ChassisLabController {
     this.syncDockControls();
     this.setOpenTool(null);
     garageCareer.subscribe(() => this.syncThermal());
+    const chLeft = this.rootEl.querySelector<HTMLElement>('#ch-panel-left');
+    if (chLeft) attachPanelResizer(chLeft, 'left');
     if (window.matchMedia('(max-width: 860px)').matches) {
-      this.rootEl.querySelector('#ch-panel-left')?.classList.add('collapsed');
+      chLeft?.classList.add('collapsed');
     }
   }
 
@@ -266,7 +270,7 @@ export class ChassisLabController {
         <div class="dock-row">
           <span class="pw-mini-lbl">制动</span>
           <input type="range" id="ch-brake-slider" min="0" max="100" value="0" style="width:52px" />
-          <button class="play-btn pw-start-btn" id="ch-btn-slam" title="一键满压紧急制动，观察 ABS 点刹与油压调制">⚡急刹</button>
+          <button class="play-btn pw-start-btn" id="ch-btn-slam" title="一键满压紧急制动，观察 ABS 点刹与油压调制">${icon('zap', 12)} 急刹</button>
         </div>
 
         <div class="dock-divider"></div>

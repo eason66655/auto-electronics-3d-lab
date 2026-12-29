@@ -31,10 +31,21 @@ import {
 } from '../catalog/componentCatalog';
 import { ALL_EXPERIMENTS } from '../catalog/allExperiments';
 import {
-  evaluateFormulaComparison,
   EXPERIMENT_ANSWERS,
   gradeExperimentWork,
 } from '../catalog/experimentGrading';
+import { evaluateDedicatedTheory } from '../catalog/experimentTheoryEngine';
+import { Schematic2DEditor } from '../schematic/Schematic2DEditor';
+import { icon } from '../../ui/icons';
+import { attachPanelResizer } from '../../ui/PanelResizer';
+import { workspaceSettings } from '../../ui/WorkspaceSettings';
+import { renderCircuitRightInspector } from './CircuitInspectorRenderer';
+import {
+  exportExperimentReportPdf,
+  exportMeasurementCsv,
+  type MeasurementRecordRow,
+} from './ExperimentReportExporter';
+import { InstrumentWindowManager } from './InstrumentWindowManager';
 import {
   CircuitLabEngine,
   type ProbeTargetSlot,
@@ -104,13 +115,22 @@ export class CircuitLabController {
   private readonly audio = new LabAudioEngine();
   private readonly knowledgeModal: ComponentKnowledgeModal;
   private readonly profileModal: LearningProfileModal;
+  private readonly winMgr: InstrumentWindowManager;
+  private readonly schematic2d: Schematic2DEditor;
 
   private teachingMode: TeachingMode = 'study';
+  private viewMode: '3d' | '2d' = '3d';
+  private simSpeed = 1.0;
   private activeExamPaper: ExamPaper | null = null;
   private examAnswers: Record<string, number> = {};
   private examResult: ExamGradeResult | null = null;
   private examBodyEl!: HTMLElement;
   private freeBodyEl!: HTMLElement;
+  private rightInspTitleEl!: HTMLElement;
+  private rightInspBodyEl!: HTMLElement;
+  private readonly measurementLogs = new Map<string, MeasurementRecordRow[]>();
+  private lastDmmReadingText = '0.00 V';
+  private lastScopeSummaryText = '--';
 
   private running = true;
   private voltageHeatmap = false;
@@ -131,9 +151,8 @@ export class CircuitLabController {
   private challengeFilter: ChallengeFilter = 'all';
   private challengeStars: Record<string, number> = {};
 
-  private activeCategoryFilter: ComponentCategory | 'all' = 'all';
+  private activeCategoryFilter: ComponentCategory | 'all' | 'favorites' | 'recent' = 'all';
   private searchQuery = '';
-  private openTool: FloatingToolId | null = null;
   private analysisMode: AnalysisViewMode = 'normal';
   private acAnalysisFreqHz = 10;
   private inspectedNodeId: number | null = 1;
@@ -181,6 +200,9 @@ export class CircuitLabController {
     mode: 'dcv',
     redProbe: null,
     blackProbe: null,
+    rangeMode: 'auto',
+    manualRangeMax: 20,
+    activeJack: 'vohm',
   };
 
   private readonly scopeCfg: OscilloscopeConfig = {
@@ -188,6 +210,9 @@ export class CircuitLabController {
     timebaseMsPerDiv: 100,
     ch1VPerDiv: 5,
     ch2VPerDiv: 5,
+    ch1OffsetDiv: 0,
+    ch2OffsetDiv: 0,
+    hOffsetDiv: 0,
     ch1Probe: null,
     ch2Probe: null,
   };
@@ -231,6 +256,8 @@ export class CircuitLabController {
     this.analysisBodyEl = rootEl.querySelector('#cl-analysis-body')!;
     this.freeBodyEl = rootEl.querySelector('#cl-free-body')!;
     this.examBodyEl = rootEl.querySelector('#cl-exam-body')!;
+    this.rightInspTitleEl = rootEl.querySelector('#cl-insp-title')!;
+    this.rightInspBodyEl = rootEl.querySelector('#cl-insp-body')!;
     this.hoverHintEl = rootEl.querySelector('#cl-hover-hint')!;
     this.challengeHudEl = rootEl.querySelector('#cl-challenge-hud')!;
 
@@ -268,7 +295,11 @@ export class CircuitLabController {
 
     this.engine = new CircuitLabEngine(viewport, labelLayer, {
       onDocumentChanged: () => this.onDocumentChanged(),
-      onSelectionChanged: () => this.renderQuickBar(),
+      onSelectionChanged: (cId, wId) => {
+        this.schematic2d?.setSelectionFromExternal(cId, wId);
+        this.renderQuickBar();
+        this.refreshRightInspector();
+      },
       onProbeAttached: (slot, ep) => this.attachProbe(slot, ep),
       onHoverHint: (text, x, y) => this.showHoverHint(text, x, y),
       onQuickToggleComponent: (compId, forceState) => this.quickToggleComponent(compId, forceState),
@@ -289,16 +320,64 @@ export class CircuitLabController {
       },
     });
 
+    // V3.1 Multi-Window Draggable/Resizable Instruments + 2D Schematic Editor + Resizable Panels
+    this.winMgr = new InstrumentWindowManager(this.rootEl);
+    this.mountFloatingToolWindows();
+
+    this.schematic2d = new Schematic2DEditor(viewport, {
+      getDocument: () => this.engine.getDocument(),
+      getSnapshot: () => this.lastSnap,
+      getFlowMode: () => this.engine.getFlowMode(),
+      getActiveWireColor: () => this.engine.getActiveWireColor(),
+      onSelectComponent: (cid) => {
+        this.engine.selectComponent(cid);
+        this.refreshRightInspector();
+      },
+      onSelectWire: (wid) => {
+        this.engine.selectWire(wid);
+        this.refreshRightInspector();
+      },
+      onDocumentMutated: (recordUndo) => {
+        if (recordUndo) this.engine.recordUndoSnapshot();
+        else this.engine.sync3DFromDocumentPositions();
+      },
+      onConnectWire: (from, to) => this.engine.connectWireExternal(from, to),
+      onDeleteItems: (cIds, wIds) => this.engine.deleteItemsExternal(cIds, wIds),
+      onRotateSelected: (cIds) => this.engine.rotateItemsExternal(cIds),
+      onPasteComponents: (clones) => this.engine.pasteComponentsExternal(clones),
+      onProbeAttach: (ep) => {
+        const slot = this.engine.getPendingProbeSlot();
+        if (!slot) return false;
+        this.engine.setPendingProbeSlot(null);
+        this.attachProbe(slot, ep);
+        return true;
+      },
+    });
+
+    const leftDrawerEl = rootEl.querySelector<HTMLElement>('#cl-panel-left');
+    const rightInspEl = rootEl.querySelector<HTMLElement>('#cl-inspector-right');
+    if (leftDrawerEl) attachPanelResizer(leftDrawerEl, 'left');
+    if (rightInspEl) attachPanelResizer(rightInspEl, 'right');
+
+    workspaceSettings.subscribe(() => {
+      this.refreshRightInspector();
+      this.renderLibrary();
+    });
+
     this.renderLibrary();
     this.renderExperimentList();
     this.renderChallengeList();
     this.bindUiEvents();
 
-    // Start on Experiment 01 with unobstructed 3D workbench (1-click tools top-right)!
+    // Start on Experiment 01 with unobstructed industrial bench
     this.loadExperiment(ALL_EXPERIMENTS[0], true);
-    this.setOpenTool(null);
+    this.winMgr.closeAll();
+    this.syncLauncherActiveStates();
+    if (window.matchMedia('(max-width: 1024px)').matches) {
+      rightInspEl?.classList.add('collapsed');
+    }
     if (window.matchMedia('(max-width: 860px)').matches) {
-      this.rootEl.querySelector('#cl-panel-left')?.classList.add('collapsed');
+      leftDrawerEl?.classList.add('collapsed');
     }
   }
 
@@ -349,29 +428,31 @@ export class CircuitLabController {
         <div class="challenge-hud hidden" id="cl-challenge-hud"></div>
       </div>
 
-      <!-- LEFT SLIM FLOATING DRAWER: 3 Teaching Modes + Visual SVG Parts / 28 Experiments / 12 Challenges -->
+      <!-- LEFT DOCKED RESIZABLE PANEL: Teaching Modes + Components (Favorites/Recent) / 28 Labs / 12 Challenges -->
       <aside class="panel cl-drawer-left" id="cl-panel-left">
-        <div class="cl-mode-strip" id="cl-teaching-modes" title="切换教学实训模式：学习 / 自由实验 / 随机考核">
-          <button class="mode-pill active" data-tmode="study">📚 学习</button>
-          <button class="mode-pill" data-tmode="free">🧪 自由</button>
-          <button class="mode-pill" data-tmode="exam">📝 考试</button>
+        <div class="cl-mode-strip" id="cl-teaching-modes" title="切换教学实训模式">
+          <button class="mode-pill active" data-tmode="study">${icon('bookOpen', 12)} 学习</button>
+          <button class="mode-pill" data-tmode="free">${icon('sliders', 12)} 自由</button>
+          <button class="mode-pill" data-tmode="exam">${icon('clipboardCheck', 12)} 考试</button>
         </div>
         <div class="cl-tab-bar" id="cl-left-tabs">
           <button class="cl-tab active" data-left-tab="library">元件库</button>
           <button class="cl-tab" data-left-tab="experiments">28实训</button>
-          <button class="cl-tab" data-left-tab="challenges">12闯关</button>
-          <button class="panel-collapse-btn" id="cl-collapse-left" title="收起/展开元件抽屉">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
+          <button class="cl-tab" data-left-tab="challenges">12排故</button>
+          <button class="panel-collapse-btn" id="cl-collapse-left" title="收起/展开左侧面板">
+            ${icon('chevronLeft', 13)}
           </button>
         </div>
 
         <div class="cl-tab-pane active" data-left-pane="library">
           <div class="cl-search-wrap">
-            <svg class="search-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
-            <input type="text" id="cl-lib-search" placeholder="搜索灯泡、蜂鸣器、LED、555..." />
+            ${icon('search', 13, 'search-icon')}
+            <input type="text" id="cl-lib-search" placeholder="搜索电阻、LM358、LM393、NTC..." />
           </div>
           <div class="quick-filter-row" id="cl-cat-filters">
             <button class="chip-btn active" data-cat="all">全部</button>
+            <button class="chip-btn" data-cat="favorites" title="收藏元件">${icon('star', 11)} 收藏</button>
+            <button class="chip-btn" data-cat="recent" title="最近使用">${icon('clock', 11)} 最近</button>
             <button class="chip-btn" data-cat="basic">基础</button>
             <button class="chip-btn" data-cat="semiconductor">半导</button>
             <button class="chip-btn" data-cat="ic">IC</button>
@@ -392,74 +473,106 @@ export class CircuitLabController {
         </div>
 
         <div class="cl-tab-pane" data-left-pane="challenges">
-          <div class="cl-hint-strip" id="cl-ch-summary-strip">12道汽车电子排故工单与搭线挑战 · 提示默认隐藏</div>
+          <div class="cl-hint-strip" id="cl-ch-summary-strip">12道汽车电子排故工单与搭线任务 · 提示默认隐藏</div>
           <div class="quick-filter-row" id="cl-ch-filters">
             <button class="chip-btn active" data-ch-filter="all">全部</button>
             <button class="chip-btn" data-ch-filter="排故工单">排故</button>
             <button class="chip-btn" data-ch-filter="动手搭线">搭线</button>
-            <button class="chip-btn" data-ch-filter="综合挑战">大考</button>
+            <button class="chip-btn" data-ch-filter="综合挑战">综合</button>
           </div>
           <div class="cl-scroll-list" id="cl-challenge-list"></div>
         </div>
       </aside>
 
-      <!-- TOP-RIGHT ON-DEMAND INSTRUMENT LAUNCHER BAR (Zero permanent wall blocking the 3D bench!) -->
+      <!-- RIGHT DOCKED RESIZABLE INSPECTOR PANEL (V3.1 Dynamic Component & Experiment Inspector) -->
+      <aside class="cl-inspector-right" id="cl-inspector-right">
+        <div class="cl-insp-head">
+          <span class="cl-insp-title-text" id="cl-insp-title">属性检查器</span>
+          <button type="button" class="ind-icon-btn" id="cl-collapse-right" title="收起/展开属性栏">${icon('chevronRight', 13)}</button>
+        </div>
+        <div class="cl-insp-body" id="cl-insp-body"></div>
+      </aside>
+
+      <!-- VIEWPORT TOP INDUSTRIAL TOOL BAR (Dual 3D/2D View + Multi-Window Instruments) -->
       <div class="cl-inst-launcher" id="cl-inst-launcher">
-        <button class="inst-pill active" data-open-tool="dmm"><i class="inst-led emerald"></i>万用表</button>
-        <button class="inst-pill" data-open-tool="scope"><i class="inst-led cyan"></i>示波器</button>
-        <button class="inst-pill" data-open-tool="psu"><i class="inst-led amber"></i>稳压电源</button>
-        <button class="inst-pill" data-open-tool="gen"><i class="inst-led violet"></i>信号源</button>
-        <button class="inst-pill" data-open-tool="diag">诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
-        <button class="inst-pill" data-open-tool="analysis" title="6种可视化电路分析模式、交流小信号、节点KCL与运放虚短动态解释">🔬 分析</button>
-        <button class="inst-pill" data-open-tool="manual">实验手册</button>
-        <button class="inst-pill hidden" id="cl-pill-exam" data-open-tool="exam" title="返回正在进行的随机考核试卷">📝 考卷</button>
-        <button class="inst-pill" id="cl-btn-knowledge" title="查看 36 种电子元件实拍图、3D模型与原理知识卡片">📖 百科</button>
-        <button class="inst-pill" id="cl-btn-profile" title="打开本地学习档案：进度、成绩、错题本与薄弱知识点">📊 档案</button>
-        <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验室音效">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 010 7.07"/><path d="M19.07 4.93a10 10 0 010 14.14"/></svg>
-        </button>
+        <button class="inst-pill active" id="cl-btn-view-3d" title="真实 3D 实验台视角">${icon('cube3d', 12)} 3D</button>
+        <button class="inst-pill" id="cl-btn-view-2d" title="标准 2D 电路原理图（共享同一拓扑与仿真）">${icon('schematic2d', 12)} 2D原理图</button>
+        <div class="hdr-divider"></div>
+        <button class="inst-pill" data-open-tool="dmm">${icon('dmm', 12)} 万用表</button>
+        <button class="inst-pill" data-open-tool="scope">${icon('oscilloscope', 12)} 示波器</button>
+        <button class="inst-pill" data-open-tool="psu">${icon('powerSupply', 12)} 稳压电源</button>
+        <button class="inst-pill" data-open-tool="gen">${icon('signalGen', 12)} 信号源</button>
+        <div class="hdr-divider"></div>
+        <button class="inst-pill" data-open-tool="diag">${icon('alertTriangle', 12)} 诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
+        <button class="inst-pill" data-open-tool="analysis">${icon('activity', 12)} 分析</button>
+        <button class="inst-pill" data-open-tool="manual">${icon('fileText', 12)} 手册</button>
+        <button class="inst-pill hidden" id="cl-pill-exam" data-open-tool="exam">${icon('clipboardCheck', 12)} 考卷</button>
+        <button class="inst-pill" id="cl-btn-knowledge" title="36 种电子元件知识百科">${icon('bookOpen', 12)} 百科</button>
+        <button class="inst-pill" id="cl-btn-profile" title="本地学习档案、成绩与错题本">${icon('barChart', 12)} 档案</button>
+        <button class="inst-pill icon-pill active" id="cl-btn-sound" title="开关实验台音效">${icon('volume2', 12)}</button>
       </div>
 
-      <!-- COMPACT FLOATING POPOVER CONTAINER FOR ACTIVE INSTRUMENT / DIAGNOSTICS / MANUAL -->
-      <div class="cl-floating-tool" id="cl-floating-tool">
-        <!-- 1. DMM -->
-        <section class="inst-card tool-sheet active" data-tool-sheet="dmm">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led emerald"></i>数字万用表 <small>DMM</small></span>
-            <span class="inst-beep hidden" id="cl-dmm-beep">导通 BEEP</span>
-            <button class="tool-close-btn" data-close-tool="dmm">✕</button>
-          </div>
-          <div class="dmm-lcd">
-            <div class="dmm-top-bar"><span>AUTO RANGE</span><span id="cl-dmm-fuse-badge">FUSE 500mA OK</span></div>
-            <div class="dmm-value" id="cl-dmm-readout">0.00 V</div>
-            <div class="dmm-sub" id="cl-dmm-sub">挂载红 (+) / 黑 (-) 表笔实时测量</div>
-          </div>
-          <div class="dmm-warn-strip hidden" id="cl-dmm-warn"></div>
-          <button class="action-btn danger hidden" id="cl-dmm-reset-fuse" style="width:100%">🔧 更换 500mA 内部保护保险丝</button>
-          <div class="mini-seg cl-full-seg" id="cl-dmm-modes">
-            <button class="seg-btn active" data-dmm-mode="dcv">DC V</button>
-            <button class="seg-btn" data-dmm-mode="acv">AC V</button>
-            <button class="seg-btn" data-dmm-mode="dca">DC A</button>
-            <button class="seg-btn" data-dmm-mode="ohm">Ω 电阻</button>
-            <button class="seg-btn" data-dmm-mode="continuity">通断</button>
-          </div>
-          <div class="inst-btn-row">
-            <button class="action-btn probe-red" data-place-probe="dmmRed"><i class="jack-dot red"></i>红表笔</button>
-            <button class="action-btn probe-blk" data-place-probe="dmmBlack"><i class="jack-dot blk"></i>黑表笔</button>
-            <button class="action-btn" id="cl-dmm-gnd" title="黑表笔自动夹到电瓶负极/GND">搭铁</button>
-            <button class="action-btn" id="cl-dmm-clear">清除</button>
+      <!-- FLOATING WINDOW CONTENT TEMPLATES (Mounted dynamically into draggable InstrumentWindowManager) -->
+      <div class="cl-floating-tool hidden" id="cl-floating-tool">
+        <!-- 1. Upgraded Industrial DMM (LCD + Rotary Mode + 4 Banana Jacks + Diode Mode + Auto/Manual Range + 500mA Fuse) -->
+        <section class="tool-sheet" data-tool-sheet="dmm">
+          <div class="dmm-realistic-face">
+            <div class="dmm-lcd">
+              <div class="dmm-top-bar">
+                <span id="cl-dmm-range-badge">AUTO RANGE</span>
+                <span id="cl-dmm-fuse-badge">FUSE 500mA OK</span>
+              </div>
+              <div class="dmm-value" id="cl-dmm-readout">0.00 V</div>
+              <div class="dmm-sub" id="cl-dmm-sub">挂载红 (+) / 黑 (-) 表笔实时测量</div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+              <span class="inst-beep hidden" id="cl-dmm-beep">导通 BEEP</span>
+              <div style="display:flex;gap:4px;margin-left:auto">
+                <button type="button" class="seg-btn active" id="cl-dmm-auto-range" title="切换自动 / 手动量程">自动量程</button>
+                <select id="cl-dmm-man-range" class="hidden" style="font-family:var(--font-mono);font-size:10.5px;padding:2px 4px;border-radius:4px">
+                  <option value="2">2 V / 2 kΩ</option>
+                  <option value="20" selected>20 V / 20 kΩ</option>
+                  <option value="200">200 V / 200 kΩ</option>
+                </select>
+              </div>
+            </div>
+            <div class="dmm-warn-strip hidden" id="cl-dmm-warn"></div>
+            <button class="action-btn danger hidden" id="cl-dmm-reset-fuse" style="width:100%">${icon('wrench', 12)} 更换 500mA 内部陶瓷保险丝</button>
+            <div class="mini-seg cl-full-seg" id="cl-dmm-modes">
+              <button class="seg-btn active" data-dmm-mode="dcv">DC V</button>
+              <button class="seg-btn" data-dmm-mode="acv">AC V</button>
+              <button class="seg-btn" data-dmm-mode="dca">DC A</button>
+              <button class="seg-btn" data-dmm-mode="ohm">Ω 电阻</button>
+              <button class="seg-btn" data-dmm-mode="diode">▶| 管压</button>
+              <button class="seg-btn" data-dmm-mode="continuity">通断</button>
+            </div>
+            <div class="dmm-jacks-row" id="cl-dmm-jacks" title="点击切换红表笔插孔（验证 10A/mA/VΩ 正确插孔）">
+              <button type="button" class="dmm-jack jack-red" data-dmm-jack="10a"><span class="dmm-jack-hole"></span><span>10A MAX</span></button>
+              <button type="button" class="dmm-jack jack-red" data-dmm-jack="ma"><span class="dmm-jack-hole"></span><span>mA (500)</span></button>
+              <button type="button" class="dmm-jack jack-com active-jack" data-dmm-jack="com"><span class="dmm-jack-hole"></span><span>COM (−)</span></button>
+              <button type="button" class="dmm-jack jack-red active-jack" data-dmm-jack="vohm"><span class="dmm-jack-hole"></span><span>V Ω ▶|</span></button>
+            </div>
+            <div class="inst-btn-row">
+              <button class="action-btn probe-red" data-place-probe="dmmRed"><i class="jack-dot red"></i>红表笔</button>
+              <button class="action-btn probe-blk" data-place-probe="dmmBlack"><i class="jack-dot blk"></i>黑表笔</button>
+              <button class="action-btn" id="cl-dmm-gnd" title="黑表笔自动搭铁至 GND">搭铁</button>
+              <button class="action-btn" id="cl-dmm-clear">清除</button>
+            </div>
           </div>
         </section>
 
-        <!-- 2. 2CH Oscilloscope -->
-        <section class="inst-card tool-sheet" data-tool-sheet="scope">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led cyan"></i>双通道示波器 <small>2CH DSO</small></span>
+        <!-- 2. Upgraded Dual-Channel DSO (V-Pos, H-Pos, Trig Source/Slope/Level, Auto-Measure, Cursors, History) -->
+        <section class="tool-sheet" data-tool-sheet="scope">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
             <div class="dock-row">
               <button class="seg-btn active" id="cl-scope-run">RUN</button>
-              <button class="seg-btn" id="cl-scope-snap" title="保存当前波形至历史记录">📸 存历史</button>
-              <button class="seg-btn" id="cl-scope-cursor-btn" title="开启 T1/T2 时间与 V1/V2 电压游标">游标</button>
-              <button class="tool-close-btn" data-close-tool="scope">✕</button>
+              <button class="seg-btn" id="cl-scope-snap" title="保存当前波形至历史">${icon('camera', 12)} 存历史</button>
+              <button class="seg-btn" id="cl-scope-cursor-btn" title="开启 T1/T2 与 V1/V2 游标">游标</button>
+            </div>
+            <div class="dock-row">
+              <button class="action-btn probe-ch1" data-place-probe="scopeCh1"><i class="jack-dot ylw"></i>CH1</button>
+              <button class="action-btn probe-ch2" data-place-probe="scopeCh2"><i class="jack-dot cyn"></i>CH2</button>
+              <button class="action-btn" id="cl-scope-clear">清屏</button>
             </div>
           </div>
           <div class="scope-bezel">
@@ -488,7 +601,7 @@ export class CircuitLabController {
                 <option value="500">500 ms/div</option>
               </select>
             </label>
-            <label>CH1
+            <label>CH1 垂直档
               <select id="cl-scope-v1">
                 <option value="0.1">0.1 V/div</option>
                 <option value="0.5">0.5 V/div</option>
@@ -498,7 +611,7 @@ export class CircuitLabController {
                 <option value="10">10 V/div</option>
               </select>
             </label>
-            <label>CH2
+            <label>CH2 垂直档
               <select id="cl-scope-v2">
                 <option value="0.1">0.1 V/div</option>
                 <option value="0.5">0.5 V/div</option>
@@ -509,29 +622,32 @@ export class CircuitLabController {
               </select>
             </label>
           </div>
+          <div class="inst-grid-3 scope-ch-knobs">
+            <label>CH1 垂移 <span id="cl-scope-o1-lbl">0.0</span>
+              <input type="range" id="cl-scope-o1" min="-3" max="3" step="0.2" value="0" />
+            </label>
+            <label>CH2 垂移 <span id="cl-scope-o2-lbl">0.0</span>
+              <input type="range" id="cl-scope-o2" min="-3" max="3" step="0.2" value="0" />
+            </label>
+            <label>水平位移 <span id="cl-scope-oh-lbl">0.0</span>
+              <input type="range" id="cl-scope-oh" min="-4" max="4" step="0.2" value="0" />
+            </label>
+          </div>
           <div class="scope-trig-row">
-            <button class="seg-btn active" id="cl-trig-on" title="开启/关闭边沿触发锁定">触发ON</button>
-            <button class="seg-btn" id="cl-trig-slope" title="切换上升沿/下降沿触发">↑上升</button>
+            <button class="seg-btn active" id="cl-trig-on" title="边沿触发锁定">触发ON</button>
+            <button class="seg-btn" id="cl-trig-src" title="切换触发源 CH1 / CH2">CH1</button>
+            <button class="seg-btn" id="cl-trig-slope" title="上升沿/下降沿">↑上升</button>
             <span class="trig-lbl">电平 <b id="cl-trig-lbl">0.5V</b></span>
             <input type="range" id="cl-trig-lvl" min="-8" max="10" step="0.1" value="0.5" />
-          </div>
-          <div class="inst-btn-row">
-            <button class="action-btn probe-ch1" data-place-probe="scopeCh1"><i class="jack-dot ylw"></i>CH1 探针</button>
-            <button class="action-btn probe-ch2" data-place-probe="scopeCh2"><i class="jack-dot cyn"></i>CH2 探针</button>
-            <button class="action-btn" id="cl-scope-clear">清屏</button>
           </div>
           <div class="scope-hist-bar hidden" id="cl-scope-hist"></div>
         </section>
 
         <!-- 3. Adjustable DC PSU -->
-        <section class="inst-card tool-sheet" data-tool-sheet="psu">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led amber"></i>直流稳压电源 <small>DC PSU</small></span>
-            <div class="dock-row">
-              <span class="psu-badge cv" id="cl-psu-mode">CV 恒压</span>
-              <button class="play-btn active" id="cl-psu-power">ON</button>
-              <button class="tool-close-btn" data-close-tool="psu">✕</button>
-            </div>
+        <section class="tool-sheet" data-tool-sheet="psu">
+          <div style="display:flex;align-items:center;justify-content:space-between">
+            <span class="psu-badge cv" id="cl-psu-mode">CV 恒压</span>
+            <button class="play-btn active" id="cl-psu-power">输出 ON</button>
           </div>
           <div class="psu-readout" id="cl-psu-readout">12.00 V  ·  0.000 A  ·  0.00 W</div>
           <div class="inst-slider-row">
@@ -545,13 +661,9 @@ export class CircuitLabController {
         </section>
 
         <!-- 4. Signal Generator -->
-        <section class="inst-card tool-sheet" data-tool-sheet="gen">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led violet"></i>信号发生器 <small>FUNC GEN</small></span>
-            <div class="dock-row">
-              <button class="play-btn active" id="cl-gen-power">ON</button>
-              <button class="tool-close-btn" data-close-tool="gen">✕</button>
-            </div>
+        <section class="tool-sheet" data-tool-sheet="gen">
+          <div style="display:flex;justify-content:flex-end">
+            <button class="play-btn active" id="cl-gen-power">输出 ON</button>
           </div>
           <div class="mini-seg cl-full-seg" id="cl-gen-waves">
             <button class="seg-btn active" data-wave="sine">正弦</button>
@@ -584,131 +696,209 @@ export class CircuitLabController {
           </div>
         </section>
 
-        <!-- 5. Real-Time Diagnostics Drawer -->
-        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="diag">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led amber"></i>实时电路诊断与排故提示</span>
-            <button class="tool-close-btn" data-close-tool="diag">✕</button>
-          </div>
+        <!-- 5. Diagnostics -->
+        <section class="tool-sheet" data-tool-sheet="diag">
           <div id="cl-diag-list"></div>
         </section>
 
-        <!-- 6. Guided Lab Manual Drawer -->
-        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="manual">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led cyan"></i>专项实验指导手册</span>
-            <button class="tool-close-btn" data-close-tool="manual">✕</button>
-          </div>
+        <!-- 6. Lab Manual + Theory + Measurement Log + CSV/PDF Export -->
+        <section class="tool-sheet" data-tool-sheet="manual">
           <div id="cl-manual-body"></div>
         </section>
 
-        <!-- 7. Visual Circuit Analysis Drawer (Stage 4: 6 Modes + AC Small Signal + Node KCL + Op-Amp Virtual Short) -->
-        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="analysis">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led emerald"></i>可视化电路分析与节点推导</span>
-            <button class="tool-close-btn" data-close-tool="analysis">✕</button>
-          </div>
+        <!-- 7. Visual Circuit Analysis -->
+        <section class="tool-sheet" data-tool-sheet="analysis">
           <div id="cl-analysis-body"></div>
         </section>
 
-        <!-- 8. Free Lab Sandbox Manager (Stage 6) -->
-        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="free">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led cyan"></i>自由实验工作台与方案库</span>
-            <button class="tool-close-btn" data-close-tool="free">✕</button>
-          </div>
+        <!-- 8. Free Lab Sandbox -->
+        <section class="tool-sheet" data-tool-sheet="free">
           <div id="cl-free-body"></div>
         </section>
 
-        <!-- 9. Timed Randomized Exam Sheet (Stage 6) -->
-        <section class="inst-card tool-sheet tool-scroll" data-tool-sheet="exam">
-          <div class="inst-head">
-            <span class="inst-title"><i class="inst-led amber"></i>随机实训考核试卷（交卷前锁定答案）</span>
-            <button class="tool-close-btn" data-close-tool="exam">✕</button>
-          </div>
+        <!-- 9. Timed Randomized Exam -->
+        <section class="tool-sheet" data-tool-sheet="exam">
           <div id="cl-exam-body"></div>
         </section>
       </div>
 
-      <!-- SUBTLE CONTROLS CHEAT-SHEET PILL -->
-      <div class="cl-controls-hint">按 W 切连线模式(亮全引脚+强磁吸) · 右键拖旋转 · 双击/右键剪线 · Ctrl+Z 撤销</div>
-
       <!-- ACTIVE WIRE MODE / DRAWING BANNER -->
       <div class="cl-wire-banner hidden" id="cl-wire-banner"></div>
 
-      <!-- CONTEXTUAL QUICK-PLAY BAR (Pops right above bottom dock whenever you click ANY 3D part or wire!) -->
+      <!-- CONTEXTUAL QUICK-PLAY BAR -->
       <div class="cl-quick-bar hidden" id="cl-quick-bar"></div>
 
-      <!-- SLEEK FLOATING BOTTOM WORKBENCH DOCK -->
+      <!-- BOTTOM INDUSTRIAL STATUS & PLAYBACK BAR -->
       <section class="control-dock cl-dock">
         <div class="dock-row">
-          <button class="play-btn active" id="cl-btn-run">
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> 运行
-          </button>
-          <button class="seg-btn" id="cl-btn-reset-sim" title="重置电容电荷与电机转速">复位</button>
-          <button class="seg-btn" id="cl-btn-undo" disabled title="撤销上一步 (Ctrl+Z)">↶</button>
-          <button class="seg-btn" id="cl-btn-redo" disabled title="重做 (Ctrl+Y)">↷</button>
+          <button class="play-btn active" id="cl-btn-run" title="运行 / 暂停仿真">${icon('pause', 11)} 运行</button>
+          <button class="seg-btn" id="cl-btn-stop" title="停止并归零时间轴">${icon('stop', 11)}</button>
+          <button class="seg-btn" id="cl-btn-reset-sim" title="重置瞬态状态">${icon('reset', 11)}</button>
+          <select id="cl-sim-speed" title="仿真倍速 / 慢动作" style="height:24px;padding:0 4px;border-radius:4px;font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--ind-border);background:var(--ind-bg-2);color:var(--ind-text-1)">
+            <option value="0.25">0.25×</option>
+            <option value="0.5">0.5×</option>
+            <option value="1" selected>1.0×</option>
+            <option value="2">2.0×</option>
+          </select>
+          <span id="cl-sim-time" style="font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ind-text-2);min-width:48px">t=0.00s</span>
+          <button class="seg-btn" id="cl-btn-undo" disabled title="撤销 (Ctrl+Z)">${icon('undo', 11)}</button>
+          <button class="seg-btn" id="cl-btn-redo" disabled title="重做 (Ctrl+Y)">${icon('redo', 11)}</button>
         </div>
 
         <div class="dock-divider"></div>
 
         <div class="dock-row">
-          <button class="seg-btn wire-mode-btn" id="cl-btn-wire-mode" title="开启专属连线模式 (快捷键 W)：锁定元件防误拖、点亮全桌引脚标号并启用强磁吸！">⚡ 连线</button>
+          <button class="seg-btn wire-mode-btn" id="cl-btn-wire-mode" title="连线模式 (W)">${icon('wire', 11)} 连线</button>
           <div class="wire-swatch-row" id="cl-wire-colors">${wireSwatches}</div>
         </div>
 
         <div class="dock-divider"></div>
 
         <div class="dock-row">
-          <div class="mini-seg" id="cl-flow-mode" title="切换约定电流 (+→-) 与物理电子漂移 (-→+)">
+          <div class="mini-seg" id="cl-flow-mode" title="切换约定电流与物理电子漂移方向">
             <button class="seg-btn active" data-flow="conventional">约定I</button>
             <button class="seg-btn" data-flow="electron">电子e⁻</button>
             <button class="seg-btn" data-flow="both">双流</button>
           </div>
-          <button class="seg-btn" id="cl-btn-heatmap" title="EveryCircuit 风格实时电压色阶 (蓝0V→红12V)">电压色</button>
+          <button class="seg-btn" id="cl-btn-heatmap" title="节点电压色阶">电压色</button>
+          <button class="seg-btn" id="cl-btn-breadboard" title="切换 830 孔 3D 面包板">${icon('breadboard', 11)} 面包板</button>
+          <button class="seg-btn" id="cl-btn-bb-xray" disabled title="透视内部铜条">铜条</button>
+          <button class="seg-btn active" id="cl-btn-tags" title="显示/隐藏 3D 标注">标签</button>
+          <button class="seg-btn" id="cl-btn-viewmode" title="俯视搭线 (V)">俯视</button>
+          <button class="seg-btn" id="cl-btn-cam-reset" title="视角复位">居中</button>
         </div>
 
         <div class="dock-divider"></div>
 
         <div class="dock-row">
-          <button class="seg-btn" id="cl-btn-breadboard" title="切换 830 孔 3D 面包板（悬停孔位高亮连通列）">面包板</button>
-          <button class="seg-btn" id="cl-btn-bb-xray" disabled title="透视面包板内部磷青铜导电条">铜条</button>
-          <button class="seg-btn active" id="cl-btn-tags" title="显示/隐藏 3D 元件数据标签">标签</button>
-          <button class="seg-btn" id="cl-btn-viewmode" title="一键切换 2D 正俯视搭线 / 3D 立体视角 (V)">2D</button>
-          <button class="seg-btn" id="cl-btn-cam-reset" title="视角回正居中">居中</button>
-        </div>
-
-        <div class="dock-divider"></div>
-
-        <div class="dock-row">
-          <button class="seg-btn" id="cl-btn-rotate" title="旋转选中元件 90° (R)">旋转</button>
-          <button class="seg-btn" id="cl-btn-dup" title="复制选中元件 (Ctrl+D)">复制</button>
-          <button class="seg-btn" id="cl-btn-del" title="删除选中元件或导线 (Del)">删除</button>
-          <button class="seg-btn" id="cl-btn-save" title="导出电路 JSON">保存</button>
-          <button class="seg-btn" id="cl-btn-load" title="导入电路 JSON">导入</button>
+          <button class="seg-btn" id="cl-btn-rotate" title="旋转 90° (R)">${icon('rotateCw', 11)}</button>
+          <button class="seg-btn" id="cl-btn-dup" title="复制 (Ctrl+D)">${icon('copy', 11)}</button>
+          <button class="seg-btn" id="cl-btn-del" title="删除 (Del)">${icon('trash', 11)}</button>
+          <button class="seg-btn" id="cl-btn-save" title="保存 JSON">${icon('save', 11)}</button>
+          <button class="seg-btn" id="cl-btn-load" title="导入 JSON">${icon('upload', 11)}</button>
           <button class="seg-btn danger" id="cl-btn-clear" title="清空工作台">清空</button>
+          <span id="cl-footer-power" style="font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:10.5px;color:var(--ind-text-2);padding-left:4px">0.0mW</span>
           <input type="file" id="cl-file-input" accept=".json" class="hidden" />
         </div>
       </section>
     `;
   }
 
-  private setOpenTool(tool: FloatingToolId | null): void {
-    this.openTool = tool;
+  private mountFloatingToolWindows(): void {
+    const specs: { id: FloatingToolId; title: string; sub?: string; x: number; y: number; w: number; compact?: boolean }[] = [
+      { id: 'dmm', title: '数字万用表', sub: 'DMM', x: 274, y: 46, w: 306, compact: true },
+      { id: 'scope', title: '双通道示波器', sub: '2CH DSO', x: 594, y: 46, w: 382, compact: true },
+      { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 274, y: 390, w: 300, compact: true },
+      { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 594, y: 390, w: 316, compact: true },
+      { id: 'diag', title: '实时电路诊断', x: 300, y: 54, w: 348 },
+      { id: 'manual', title: '实验指导手册与误差对照', x: 280, y: 46, w: 430 },
+      { id: 'analysis', title: '可视化电路分析与节点 KCL', x: 320, y: 48, w: 400 },
+      { id: 'free', title: '自由实验工作台方案库', x: 300, y: 54, w: 360 },
+      { id: 'exam', title: '随机实训考核试卷', x: 290, y: 46, w: 420 },
+    ];
+    for (const sp of specs) {
+      const sheet = this.rootEl.querySelector<HTMLElement>(`[data-tool-sheet="${sp.id}"]`);
+      if (!sheet) continue;
+      sheet.classList.add('active');
+      this.winMgr.register(
+        {
+          id: sp.id,
+          title: sp.title,
+          subtitle: sp.sub,
+          defaultLeft: sp.x,
+          defaultTop: sp.y,
+          defaultWidth: sp.w,
+          supportsCompact: sp.compact,
+          onResize: sp.id === 'scope' ? () => this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor) : undefined,
+          onClose: () => this.syncLauncherActiveStates(),
+        },
+        sheet
+      );
+    }
+  }
+
+  private syncLauncherActiveStates(): void {
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-open-tool]').forEach((b) => {
-      b.classList.toggle('active', b.dataset.openTool === tool);
+      const id = b.dataset.openTool!;
+      b.classList.toggle('active', this.winMgr.isOpen(id));
     });
-    const host = this.rootEl.querySelector<HTMLElement>('#cl-floating-tool')!;
-    host.classList.toggle('hidden', tool === null);
-    this.rootEl.querySelectorAll<HTMLElement>('[data-tool-sheet]').forEach((sheet) => {
-      sheet.classList.toggle('active', sheet.dataset.toolSheet === tool);
-    });
+  }
+
+  private setOpenTool(tool: FloatingToolId | null): void {
+    if (tool === null) {
+      this.winMgr.closeAll();
+    } else {
+      this.winMgr.open(tool);
+    }
+    this.syncLauncherActiveStates();
+  }
+
+  private setViewMode(mode: '3d' | '2d'): void {
+    this.viewMode = mode;
+    this.schematic2d.setActive(mode === '2d');
+    this.rootEl.querySelector('#cl-btn-view-3d')?.classList.toggle('active', mode === '3d');
+    this.rootEl.querySelector('#cl-btn-view-2d')?.classList.toggle('active', mode === '2d');
+  }
+
+  private refreshRightInspector(): void {
+    if (!this.rightInspTitleEl || !this.rightInspBodyEl) return;
+    const doc = this.engine.getDocument();
+    const selId = this.engine.getSelectedCompId();
+    const comp = selId ? doc.components.find((c) => c.id === selId) ?? null : null;
+    const rt = comp ? this.lastSnap?.components.get(comp.id) : undefined;
+    renderCircuitRightInspector(
+      this.rightInspTitleEl,
+      this.rightInspBodyEl,
+      comp,
+      rt,
+      doc,
+      this.lastSnap,
+      this.activeExperiment,
+      Boolean(comp && REPLACEABLE_TYPES.has(comp.type)),
+      {
+        onParamChange: (c, key, val) => {
+          this.engine.recordUndoSnapshot();
+          c.params[key] = val;
+          this.recordRepairAction('edit_param');
+          this.onDocumentChanged();
+          this.renderQuickBar();
+          this.refreshRightInspector();
+        },
+        onOpenKnowledge: (t) => this.knowledgeModal.open(t),
+        onInspectNode: (c) => {
+          this.inspectedNodeId = findComponentPrimaryNode(c, this.engine.getDocument());
+          this.setOpenTool('analysis');
+          this.refreshAnalysisPanel();
+        },
+        onRotate: () => this.engine.rotateSelected(),
+        onDuplicate: () => this.engine.duplicateSelected(),
+        onDelete: () => this.engine.deleteSelected(),
+        onReplace: (cid) => {
+          this.engine.replaceComponentWithNew(cid);
+          this.solver.reset();
+          this.audio.playSwitchClick(true);
+          this.refreshRightInspector();
+        },
+        onOpenManual: () => this.setOpenTool('manual'),
+        onSwitchView2D: () => this.setViewMode(this.viewMode === '2d' ? '3d' : '2d'),
+      }
+    );
   }
 
   private renderLibrary(): void {
     const q = this.searchQuery.trim().toLowerCase();
+    const prefs = workspaceSettings.get();
+    const favSet = new Set(prefs.favorites);
+    const recSet = new Set(prefs.recent);
     const filtered = COMPONENT_LIST.filter((def) => {
-      if (this.activeCategoryFilter !== 'all' && def.category !== this.activeCategoryFilter) {
+      if (this.activeCategoryFilter === 'favorites' && !favSet.has(def.type)) return false;
+      if (this.activeCategoryFilter === 'recent' && !recSet.has(def.type)) return false;
+      if (
+        this.activeCategoryFilter !== 'all' &&
+        this.activeCategoryFilter !== 'favorites' &&
+        this.activeCategoryFilter !== 'recent' &&
+        def.category !== this.activeCategoryFilter
+      ) {
         return false;
       }
       if (!q) return true;
@@ -722,16 +912,22 @@ export class CircuitLabController {
 
     this.libListEl.innerHTML = '';
     for (const def of filtered) {
+      const isFav = favSet.has(def.type);
       const tile = document.createElement('div');
       tile.className = `lib-tile cat-${def.category}`;
       tile.draggable = true;
       tile.title = `${def.name} (${def.enName}) — 拖动到工作台或点击放置`;
       tile.innerHTML = `
-        <button class="tile-kn-btn" type="button" title="查看 ${def.name} 交互知识卡片（实拍图/3D/原理/万用表检测）">ℹ</button>
+        <button class="tile-fav-btn ${isFav ? 'active' : ''}" type="button" title="${isFav ? '取消收藏' : '收藏常用元件'}" style="position:absolute;top:3px;left:3px;width:18px;height:18px;border:none;background:transparent;color:${isFav ? 'var(--ind-warn)' : 'var(--ind-text-3)'};cursor:pointer;display:grid;place-items:center">${icon('star', 11)}</button>
+        <button class="tile-kn-btn" type="button" title="查看 ${def.name} 交互知识卡片">${icon('info', 11)}</button>
         <div class="tile-svg">${getComponentSvgIcon(def.type)}</div>
         <div class="tile-name">${def.name}</div>
       `;
 
+      tile.querySelector('.tile-fav-btn')!.addEventListener('click', (e) => {
+        e.stopPropagation();
+        workspaceSettings.toggleFavorite(def.type);
+      });
       tile.querySelector('.tile-kn-btn')!.addEventListener('click', (e) => {
         e.stopPropagation();
         this.knowledgeModal.open(def.type as ComponentType);
@@ -743,6 +939,7 @@ export class CircuitLabController {
       });
       tile.addEventListener('click', () => {
         this.engine.addComponent(def.type as ComponentType);
+        workspaceSettings.pushRecent(def.type);
         this.audio.playWireSnap();
       });
       this.libListEl.appendChild(tile);
@@ -1227,6 +1424,8 @@ export class CircuitLabController {
     this.renderChallengeList();
     this.renderExperimentManual(exp);
     this.renderQuickBar();
+    this.refreshRightInspector();
+    if (this.viewMode === '2d') this.schematic2d.fitToContent();
   }
 
   private renderExperimentManual(exp: ExperimentSpec): void {
@@ -1258,31 +1457,47 @@ export class CircuitLabController {
             <button class="seg-btn active" id="cl-man-load">完整演示</button>
             <button class="seg-btn" id="cl-man-practice">去线接线</button>
             <button class="seg-btn" id="cl-man-blank">空白搭建</button>
-            <button class="action-btn primary" id="cl-man-grade">🎯 自动评分</button>
+            <button class="action-btn primary" id="cl-man-grade">${icon('clipboardCheck', 12)} 自动评分</button>
           </div>
         </div>
 
         <div id="cl-grade-box" class="grade-box hidden"></div>
 
         <div class="info-block">
-          <h4>📊 理论公式 vs 实时仿真对照</h4>
+          <h4>专属理论公式代入与实时误差分析</h4>
           <div id="cl-formula-compare" class="formula-compare-box">等待实时 MNA 求解数据...</div>
         </div>
 
-        <div class="info-block"><h4>实验目的</h4><p class="body-text">${exp.purpose}</p></div>
-        <div class="info-block"><h4>所需元器件</h4><div class="tag-cloud">${exp.requiredParts.map((p) => `<span class="part-pill">${p}</span>`).join('')}</div></div>
-        <div class="info-block"><h4>电路连接图</h4><pre class="schematic-box">${exp.schematicAscii.trim()}</pre></div>
         <div class="info-block">
-          <h4>分步骤接线清单（可勾选进度）</h4>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+            <h4 style="margin:0">实验测量记录表</h4>
+            <div style="display:flex;gap:4px">
+              <button type="button" class="seg-btn" id="cl-rec-auto" title="自动采集当前万用表、示波器与理论值">${icon('plus', 11)} 自动记录</button>
+              <button type="button" class="seg-btn" id="cl-rec-csv" title="导出 CSV 测量数据">${icon('download', 11)} CSV</button>
+              <button type="button" class="seg-btn active" id="cl-rec-pdf" title="生成含 2D 原理图、波形与误差表的 PDF 实验报告">${icon('printer', 11)} PDF 报告</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:4px;margin-bottom:6px">
+            <input type="text" id="cl-rec-cond" placeholder="工况说明（如 R1=510Ω / 95℃）" style="flex:1;font-size:11px;padding:4px 6px;border-radius:4px;border:1px solid var(--ind-border);background:var(--ind-bg-1);color:var(--ind-text-1)" />
+            <input type="text" id="cl-rec-val" placeholder="手动实测值" style="width:92px;font-size:11px;padding:4px 6px;border-radius:4px;border:1px solid var(--ind-border);background:var(--ind-bg-1);color:var(--ind-text-1)" />
+            <button type="button" class="seg-btn" id="cl-rec-manual">录入</button>
+          </div>
+          <div id="cl-meas-table-wrap"></div>
+        </div>
+
+        <div class="info-block"><h4>1. 实验目标与理论知识</h4><p class="body-text">${exp.purpose}</p><p class="body-text" style="margin-top:6px">${exp.principle}</p></div>
+        <div class="info-block"><h4>2. 所需元器件</h4><div class="tag-cloud">${exp.requiredParts.map((p) => `<span class="part-pill">${p}</span>`).join('')}</div></div>
+        <div class="info-block"><h4>3. 电路连接图</h4><pre class="schematic-box">${exp.schematicAscii.trim()}</pre></div>
+        <div class="info-block">
+          <h4>4. 分步骤接线清单（可勾选）</h4>
           <ul class="step-check-list">
             ${exp.steps.map((s, i) => `<li><label><input type="checkbox" /> <span><b>步骤${i + 1}：</b>${s}</span></label></li>`).join('')}
           </ul>
         </div>
-        <div class="info-block"><h4>工作原理</h4><p class="body-text">${exp.principle}</p></div>
-        <div class="info-block"><h4>仿真操作与预期结果</h4><p class="body-text">${exp.operationGuide}</p><p class="lead-text" style="margin-top:6px">${exp.expectedResult}</p></div>
-        <div class="info-block"><h4>思考题与答案解析</h4><ol class="qa-list">${qaHtml}</ol></div>
+        <div class="info-block"><h4>5. 通电操作、预期现象与总结</h4><p class="body-text">${exp.operationGuide}</p><p class="lead-text" style="margin-top:6px">${exp.expectedResult}</p></div>
+        <div class="info-block"><h4>6. 思考题与参考解析</h4><ol class="qa-list">${qaHtml}</ol></div>
         <details class="info-block solver-scope-details">
-          <summary>⚙️ 仿真引擎模型适用范围与简化假设说明</summary>
+          <summary>仿真引擎模型适用范围与简化假设说明</summary>
           <ul class="tip-list" style="margin-top:6px">${modelNotesHtml}</ul>
         </details>
       </div>
@@ -1292,23 +1507,104 @@ export class CircuitLabController {
     this.manualBodyEl.querySelector('#cl-man-practice')?.addEventListener('click', () => this.loadExperimentPractice(exp));
     this.manualBodyEl.querySelector('#cl-man-blank')?.addEventListener('click', () => this.loadExperiment(exp, false));
     this.manualBodyEl.querySelector('#cl-man-grade')?.addEventListener('click', () => this.runExperimentAutoGrade());
+
+    this.manualBodyEl.querySelector('#cl-rec-auto')?.addEventListener('click', () => this.addMeasurementRecord('auto'));
+    this.manualBodyEl.querySelector('#cl-rec-manual')?.addEventListener('click', () => this.addMeasurementRecord('manual'));
+    this.manualBodyEl.querySelector('#cl-rec-csv')?.addEventListener('click', () => {
+      exportMeasurementCsv(exp, this.measurementLogs.get(exp.id) ?? []);
+    });
+    this.manualBodyEl.querySelector('#cl-rec-pdf')?.addEventListener('click', () => {
+      const theoryRows = evaluateDedicatedTheory(exp, this.engine.getDocument(), this.lastSnap, this.psu, this.sigGen);
+      const paramsList = this.engine.getDocument().components.map((c) => ({
+        label: c.label,
+        spec: Object.entries(c.params).map(([k, v]) => `${k}=${v}`).join(', ') || COMPONENT_CATALOG[c.type]?.name || c.type,
+      }));
+      exportExperimentReportPdf({
+        exp,
+        schematicPng: this.schematic2d.exportPngDataUrl(),
+        scopePng: this.scope.exportPngDataUrl(),
+        theoryRows,
+        records: this.measurementLogs.get(exp.id) ?? [],
+        paramsList,
+      });
+    });
+
     this.refreshManualFormulaTable(this.lastSnap);
+    this.renderMeasurementTable(exp.id);
+  }
+
+  private addMeasurementRecord(source: 'auto' | 'manual'): void {
+    const exp = this.activeExperiment;
+    const list = this.measurementLogs.get(exp.id) ?? [];
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    const condInp = this.manualBodyEl.querySelector<HTMLInputElement>('#cl-rec-cond');
+    const valInp = this.manualBodyEl.querySelector<HTMLInputElement>('#cl-rec-val');
+    const rows = evaluateDedicatedTheory(exp, this.engine.getDocument(), this.lastSnap, this.psu, this.sigGen);
+    const r0 = rows[0];
+
+    list.unshift({
+      id: `m_${Date.now()}`,
+      timestamp: ts,
+      source,
+      condition: condInp?.value.trim() || (r0?.paramsSummary ?? '默认参数'),
+      dmmReading: source === 'manual' && valInp?.value.trim() ? valInp.value.trim() : this.lastDmmReadingText,
+      scopeSummary: this.lastScopeSummaryText,
+      theoryRef: r0 ? `${r0.theoretical} vs ${r0.measured} (${r0.relErrorPct})` : '—',
+      note: r0 ? (r0.withinExpectation ? '符合预期' : '偏离/饱和') : '',
+    });
+    if (list.length > 30) list.length = 30;
+    this.measurementLogs.set(exp.id, list);
+    if (condInp) condInp.value = '';
+    if (valInp) valInp.value = '';
+    this.audio.playSwitchClick(true);
+    this.renderMeasurementTable(exp.id);
+  }
+
+  private renderMeasurementTable(expId: string): void {
+    const wrap = this.manualBodyEl.querySelector<HTMLElement>('#cl-meas-table-wrap');
+    if (!wrap) return;
+    const rows = this.measurementLogs.get(expId) ?? [];
+    if (rows.length === 0) {
+      wrap.innerHTML = `<div style="font-size:11px;color:var(--ind-text-3);padding:4px 0">点击【自动记录】采集实时仪表数据，或手动输入工况与读数后录入。</div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <table class="meas-table">
+        <thead><tr><th>时间</th><th>工况</th><th>万用表</th><th>理论对照</th></tr></thead>
+        <tbody>
+          ${rows
+            .slice(0, 8)
+            .map((r) => `<tr><td>${r.timestamp}</td><td>${r.condition.slice(0, 24)}</td><td>${r.dmmReading}</td><td>${r.theoryRef}</td></tr>`)
+            .join('')}
+        </tbody>
+      </table>
+    `;
   }
 
   private refreshManualFormulaTable(snap: SimulationSnapshot | null): void {
     const box = this.manualBodyEl.querySelector<HTMLElement>('#cl-formula-compare');
     if (!box || !snap) return;
-    const rows = evaluateFormulaComparison(this.activeExperiment, this.engine.getDocument(), snap, this.psu, this.sigGen);
+    const rows = evaluateDedicatedTheory(this.activeExperiment, this.engine.getDocument(), snap, this.psu, this.sigGen);
     if (rows.length === 0) return;
     box.innerHTML = rows
       .map(
         (r) => `
-        <div class="fc-row fc-${r.status}">
-          <div class="fc-head"><strong>${r.metric}</strong><code>${r.formula}</code></div>
-          <div class="fc-vals">
-            <span>理论：<b>${r.theoretical}</b></span>
-            <span>实测：<b>${r.measured}</b></span>
+        <div class="theory-card st-${r.status}">
+          <div class="theory-head">
+            <strong>${r.metric}</strong>
+            <span style="color:${r.withinExpectation ? 'var(--ind-ok)' : 'var(--ind-warn)'};font-weight:600;font-size:10.5px">${r.withinExpectation ? '符合预期' : '偏离/饱和'}</span>
           </div>
+          <div class="theory-formula">${r.formula}</div>
+          <div class="theory-sub-line">参数：${r.paramsSummary}</div>
+          <div class="theory-sub-line">代入：${r.substitution}</div>
+          <div class="theory-metrics">
+            <span>理论值：<b>${r.theoretical}</b></span>
+            <span>仿真值：<b>${r.measured}</b></span>
+            <span>绝对误差：<b>${r.absError}</b></span>
+            <span>相对误差：<b>${r.relErrorPct}</b></span>
+          </div>
+          <div class="theory-err-cause">误差原因：${r.errorCause}</div>
         </div>`
       )
       .join('');
@@ -1893,8 +2189,9 @@ export class CircuitLabController {
       return this.lastSnap;
     }
 
+    const scaledDt = dt * this.simSpeed;
     const subSteps = 4;
-    const subDt = Math.min(0.004, Math.max(0.0005, dt / subSteps));
+    const subDt = Math.min(0.006, Math.max(0.00025, scaledDt / subSteps));
     let snap: SimulationSnapshot | null = null;
 
     for (let s = 0; s < subSteps; s++) {
@@ -1920,7 +2217,7 @@ export class CircuitLabController {
     this.psu.actualCurrent = snap.psuActualCurrent;
     this.psu.inCurrentLimit = snap.psuInCC;
 
-    if (this.openTool === 'scope') {
+    if (this.winMgr.isOpen('scope')) {
       this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
     }
 
@@ -1951,14 +2248,29 @@ export class CircuitLabController {
     this.uiRefreshAccum += dt;
     if (this.uiRefreshAccum >= 0.1) {
       this.uiRefreshAccum = 0;
+      const tEl = this.rootEl.querySelector('#cl-sim-time');
+      if (tEl) tEl.textContent = `t=${snap.time.toFixed(2)}s`;
+      const pEl = this.rootEl.querySelector('#cl-footer-power');
+      if (pEl) {
+        let totW = 0;
+        for (const rt of snap.components.values()) {
+          if (Number.isFinite(rt.power) && rt.power > 0) totW += rt.power;
+        }
+        pEl.textContent = totW >= 1 ? `${totW.toFixed(2)}W` : `${(totW * 1000).toFixed(1)}mW`;
+      }
       this.refreshInstrumentReadouts(snap);
       this.refreshQuickBarMetric(snap);
       this.renderDiagnostics(snap);
-      if (this.openTool === 'manual') {
+      if (this.winMgr.isOpen('manual')) {
         this.refreshManualFormulaTable(snap);
       }
-      if (this.openTool === 'analysis') {
+      if (this.winMgr.isOpen('analysis')) {
         this.refreshAnalysisPanel();
+      }
+      // Refresh right inspector telemetry smoothly when no input is focused
+      const activeTag = document.activeElement?.tagName;
+      if (activeTag !== 'INPUT' && activeTag !== 'SELECT') {
+        this.refreshRightInspector();
       }
 
       // Evaluate active interactive challenge live!
@@ -2029,6 +2341,50 @@ export class CircuitLabController {
     return { liveWarning: false, ohms: Math.max(0, 1.0 / iTest - 0.06) };
   }
 
+  /** Real de-energized Diode Forward Drop measurement (injects ~1mA via 2.8V/2.2kΩ meter source) */
+  private measurePassiveDiodeDrop(red: WireEndpoint, black: WireEndpoint): {
+    liveWarning: boolean;
+    vf: number | null;
+  } {
+    const doc = this.engine.getDocument();
+    const vLive =
+      this.lastSnap
+        ? Math.abs(
+            (this.sampleEndpointVoltage(this.lastSnap, red) ?? 0) -
+            (this.sampleEndpointVoltage(this.lastSnap, black) ?? 0)
+          )
+        : 0;
+    if (vLive > 0.45) return { liveWarning: true, vf: null };
+
+    const passiveDoc: CircuitDocument = JSON.parse(JSON.stringify(doc));
+    for (const c of passiveDoc.components) {
+      if (c.type === 'dc_source' || c.type === 'battery') c.params.voltage = 0;
+      if (c.type === 'ac_source') c.params.amplitude = 0;
+    }
+    const meterId = '__dmm_diode_src';
+    const rId = '__dmm_diode_r';
+    passiveDoc.components.push(
+      { id: meterId, type: 'dc_source', label: 'DMM', position: [0, 0, 0], rotationY: 0, params: { voltage: 2.8 } },
+      { id: rId, type: 'resistor', label: 'Rdmm', position: [0, 0, 0], rotationY: 0, params: { resistance: 1000 } }
+    );
+    passiveDoc.wires.push(
+      { id: '__dw1', from: { kind: 'pin', componentId: meterId, pinId: 'pos' }, to: { kind: 'pin', componentId: rId, pinId: '1' }, color: '#ef4444' },
+      { id: '__dw2', from: { kind: 'pin', componentId: rId, pinId: '2' }, to: red, color: '#ef4444' },
+      { id: '__dw3', from: { kind: 'pin', componentId: meterId, pinId: 'neg' }, to: black, color: '#1e293b' }
+    );
+    const snap = new CircuitSolver().step(
+      passiveDoc,
+      0.01,
+      { ...this.psu, enabled: false },
+      { ...this.sigGen, enabled: false }
+    );
+    const vRed = this.sampleEndpointVoltage(snap, red) ?? 0;
+    const vBlk = this.sampleEndpointVoltage(snap, black) ?? 0;
+    const vf = vRed - vBlk;
+    if (vf > 2.65) return { liveWarning: false, vf: null }; // Open / reverse-biased OL
+    return { liveWarning: false, vf: Math.max(0, vf) };
+  }
+
   private refreshInstrumentReadouts(snap: SimulationSnapshot): void {
     const pW = this.psu.actualVoltage * this.psu.actualCurrent;
     this.psuReadoutEl.textContent = `${this.psu.actualVoltage.toFixed(2)} V  ·  ${this.psu.actualCurrent.toFixed(3)} A  ·  ${pW.toFixed(2)} W`;
@@ -2058,6 +2414,7 @@ export class CircuitLabController {
         <span>f2: <b>${fmtFreq(stats.ch2Freq)}</b></span>
         <span>相位差 Δφ: <b>${phTxt}</b></span>
       `;
+      this.lastScopeSummaryText = `CH1:${stats.ch1Vpp?.toFixed(2) ?? '--'}Vpp(${fmtFreq(stats.ch1Freq)}) · CH2:${stats.ch2Vpp?.toFixed(2) ?? '--'}Vpp · Δφ=${phTxt}`;
     }
     if (this.scopeCursor.enabled) {
       const cur = this.scope.getCursorReadout(this.scopeCfg, this.scopeCursor);
@@ -2088,7 +2445,7 @@ export class CircuitLabController {
       if (this.dmmFuseBlown) {
         this.dmmReadoutEl.textContent = 'FUSE !';
         this.dmmSubEl.textContent = '500mA 内部陶瓷保险丝已熔断保护，请更换后再测电流';
-        setDmmWarn('🔴 仪表过流保护触发：电流挡超 500mA 或误并联跨接电源！电流表必须【串联】入支路。');
+        setDmmWarn('仪表过流保护触发：电流挡超 500mA 或误并联跨接电源！电流表必须【串联】入支路。');
         this.audio.setContinuityBeep(false);
         return;
       }
@@ -2103,7 +2460,7 @@ export class CircuitLabController {
           this.audio.playSparkPop();
           this.dmmReadoutEl.textContent = 'FUSE !';
           this.dmmSubEl.textContent = `错误并联带电节点 (${vAcross.toFixed(1)}V) → 500mA 保险丝瞬间熔断！`;
-          setDmmWarn('🔴 禁止用电流挡 (DC A) 并联跨接电压源或带电两点！表内低阻分流器导致短路并熔断 500mA 保险丝。');
+          setDmmWarn('禁止用电流挡 (DC A) 并联跨接电压源或带电两点！表内低阻分流器导致短路并熔断 500mA 保险丝。');
           resetFuseBtn?.classList.remove('hidden');
           this.audio.setContinuityBeep(false);
           return;
@@ -2111,10 +2468,13 @@ export class CircuitLabController {
       }
       const targetCompId = this.dmm.redProbe?.componentId ?? this.engine.getSelectedCompId();
       const rt = targetCompId ? snap.components.get(targetCompId) : undefined;
+      const dcaJack = this.dmm.activeJack ?? 'vohm';
       if (!rt) {
         this.dmmReadoutEl.textContent = '--- mA';
         this.dmmSubEl.textContent = '挂载红表笔或点击元件测支路电流 (上限 500mA)';
-        setDmmWarn(null);
+        setDmmWarn(
+          dcaJack === 'vohm' ? '插孔提示：测电流 (DC A) 时请将红表笔切换至【mA】或【10A】插孔。' : null
+        );
       } else {
         const a = rt.current;
         if (Math.abs(a) > 0.55) {
@@ -2122,15 +2482,22 @@ export class CircuitLabController {
           this.audio.playSparkPop();
           this.dmmReadoutEl.textContent = 'FUSE !';
           this.dmmSubEl.textContent = `支路电流 ${(Math.abs(a) * 1000).toFixed(0)}mA 超过 500mA 量程上限，保险丝已熔断保护！`;
-          setDmmWarn('🔴 过流熔断：所测电流超出 500mA 档位保护熔丝，请先减小电流或更换保险丝。');
+          setDmmWarn('过流熔断：所测电流超出 500mA 档位保护熔丝，请先减小电流或更换保险丝。');
           resetFuseBtn?.classList.remove('hidden');
           this.audio.setContinuityBeep(false);
           return;
         }
         this.dmmReadoutEl.textContent = `${(a * 1000).toFixed(2)} mA`;
         this.dmmSubEl.textContent = `支路电流 (${targetCompId})`;
-        setDmmWarn(Math.abs(a) > 0.4 ? '⚠️ 接近 500mA 保险丝熔断上限，请注意过流保护！' : null);
+        setDmmWarn(
+          dcaJack === 'vohm'
+            ? '插孔提示：测电流 (DC A) 时请将红表笔切换至【mA】或【10A】插孔。'
+            : Math.abs(a) > 0.4
+              ? '警告：接近 500mA 保险丝熔断上限，请注意过流保护。'
+              : null
+        );
       }
+      this.lastDmmReadingText = this.dmmReadoutEl.textContent ?? '0.00 mA';
       this.audio.setContinuityBeep(false);
       return;
     }
@@ -2158,7 +2525,7 @@ export class CircuitLabController {
       this.dmmReadoutEl.textContent = `${diff >= 0 ? '+' : ''}${diff.toFixed(3)} V`;
       this.dmmSubEl.textContent = '直流电压 V(+) - V(-)';
       if (Math.abs(histMean) < 0.35 && histAcRms > 0.6) {
-        setDmmWarn(`💡 挡位提示：检测到纯交流波形 (AC≈${histAcRms.toFixed(2)}Vrms)，建议切换至【AC V 交流挡】测量有效值！`);
+        setDmmWarn(`挡位提示：检测到纯交流波形 (AC≈${histAcRms.toFixed(2)}Vrms)，建议切换至【AC V 交流挡】测量有效值。`);
       } else {
         setDmmWarn(null);
       }
@@ -2166,8 +2533,23 @@ export class CircuitLabController {
       this.dmmReadoutEl.textContent = `${histAcRms.toFixed(3)} Vrms`;
       this.dmmSubEl.textContent = '交流有效值 (True RMS)';
       if (Math.abs(histMean) > 1.0 && histAcRms < 0.05) {
-        setDmmWarn(`💡 挡位提示：检测到平稳直流电位 (${histMean.toFixed(2)}V DC)，请切回【DC V 直流挡】读数！`);
+        setDmmWarn(`挡位提示：检测到平稳直流电位 (${histMean.toFixed(2)}V DC)，请切回【DC V 直流挡】读数。`);
       } else {
+        setDmmWarn(null);
+      }
+    } else if (this.dmm.mode === 'diode') {
+      const { liveWarning, vf } = this.measurePassiveDiodeDrop(this.dmm.redProbe, this.dmm.blackProbe);
+      if (liveWarning) {
+        this.dmmReadoutEl.textContent = 'LIVE !';
+        this.dmmSubEl.textContent = '带电回路禁止测二极管压降';
+        setDmmWarn('挡位保护：二极管挡需断电测量，请先暂停或断开电源。');
+      } else if (vf === null) {
+        this.dmmReadoutEl.textContent = 'OL';
+        this.dmmSubEl.textContent = '反向截止或开路 (>2.65V)';
+        setDmmWarn(null);
+      } else {
+        this.dmmReadoutEl.textContent = `${vf.toFixed(3)} V`;
+        this.dmmSubEl.textContent = vf < 0.05 ? '短路/直通 (<0.05V)' : 'PN 结正向导通压降 Vf';
         setDmmWarn(null);
       }
     } else {
@@ -2175,7 +2557,7 @@ export class CircuitLabController {
       if (liveWarning) {
         this.dmmReadoutEl.textContent = 'LIVE !';
         this.dmmSubEl.textContent = '检测到带电电位，已启动输入保护';
-        setDmmWarn('⚠️ 挡位错误警告：严禁在通电状态下使用 Ω 电阻/通断挡！请先暂停或断开电源开关后再测电阻。');
+        setDmmWarn('挡位警告：严禁在通电状态下使用 Ω 电阻/通断挡！请先暂停或断开电源。');
       } else if (!Number.isFinite(ohms) || ohms > 9.9e6) {
         this.dmmReadoutEl.textContent = 'OL (开路)';
         this.dmmSubEl.textContent = this.dmm.mode === 'continuity' ? '未导通' : '等效电阻 > 10 MΩ';
@@ -2193,6 +2575,20 @@ export class CircuitLabController {
         }
       }
     }
+    // Check physical banana jack mismatch (voltage/ohm/diode modes must use VΩ jack!)
+    const jack = this.dmm.activeJack ?? 'vohm';
+    if (jack === 'ma' || jack === '10a') {
+      setDmmWarn('危险操作提示：红表笔当前位于电流插孔（mA/10A），测电压/电阻前请先切回【V Ω ▶|】插孔。');
+    }
+    // Manual range overflow indication
+    if (this.dmm.rangeMode === 'manual' && this.dmm.mode === 'dcv' && this.dmm.manualRangeMax) {
+      const diff = Math.abs((this.sampleEndpointVoltage(snap, this.dmm.redProbe) ?? 0) - (this.sampleEndpointVoltage(snap, this.dmm.blackProbe) ?? 0));
+      if (diff > this.dmm.manualRangeMax) {
+        this.dmmReadoutEl.textContent = 'OL (超量程)';
+        this.dmmSubEl.textContent = `实测电压超出手动 ${this.dmm.manualRangeMax}V 量程，请调大挡位或切回自动量程`;
+      }
+    }
+    this.lastDmmReadingText = this.dmmReadoutEl.textContent ?? '0.00 V';
     this.audio.setContinuityBeep(beepOn);
   }
 
@@ -2436,9 +2832,20 @@ export class CircuitLabController {
     const leftPanel = this.rootEl.querySelector<HTMLElement>('#cl-panel-left')!;
     this.rootEl.querySelector('#cl-collapse-left')!.addEventListener('click', () => {
       leftPanel.classList.toggle('collapsed');
+      window.dispatchEvent(new Event('resize'));
     });
 
-    // Left drawer tabs (Library / 14 Experiments / 5 Challenges)
+    const rightPanel = this.rootEl.querySelector<HTMLElement>('#cl-inspector-right')!;
+    this.rootEl.querySelector('#cl-collapse-right')?.addEventListener('click', () => {
+      rightPanel.classList.toggle('collapsed');
+      window.dispatchEvent(new Event('resize'));
+    });
+
+    // Dual View Switcher (3D Workbench ⇄ 2D Standard Schematic sharing same document & solver)
+    this.rootEl.querySelector('#cl-btn-view-3d')?.addEventListener('click', () => this.setViewMode('3d'));
+    this.rootEl.querySelector('#cl-btn-view-2d')?.addEventListener('click', () => this.setViewMode('2d'));
+
+    // Left drawer tabs
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-left-tab]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const t = btn.dataset.leftTab!;
@@ -2449,16 +2856,85 @@ export class CircuitLabController {
       });
     });
 
-    // Top-right on-demand Floating Instrument Launcher Bar
+    // Multi-Window Floating Instrument Launcher (open multiple instruments simultaneously!)
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-open-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const id = btn.dataset.openTool as FloatingToolId;
-        this.setOpenTool(this.openTool === id ? null : id);
-        if (this.openTool === 'analysis') this.refreshAnalysisPanel();
+        const opened = this.winMgr.toggle(id);
+        this.syncLauncherActiveStates();
+        if (opened && id === 'analysis') this.refreshAnalysisPanel();
+        if (opened && id === 'manual') this.refreshManualFormulaTable(this.lastSnap);
       });
     });
-    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-close-tool]').forEach((btn) => {
-      btn.addEventListener('click', () => this.setOpenTool(null));
+
+    // DMM Auto/Manual Range & Physical Banana Jacks
+    const autoRangeBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-dmm-auto-range');
+    const manRangeSel = this.rootEl.querySelector<HTMLSelectElement>('#cl-dmm-man-range');
+    autoRangeBtn?.addEventListener('click', () => {
+      const nextMan = this.dmm.rangeMode !== 'manual';
+      this.dmm.rangeMode = nextMan ? 'manual' : 'auto';
+      autoRangeBtn.classList.toggle('active', !nextMan);
+      autoRangeBtn.textContent = nextMan ? '手动量程' : '自动量程';
+      manRangeSel?.classList.toggle('hidden', !nextMan);
+      const rb = this.rootEl.querySelector('#cl-dmm-range-badge');
+      if (rb) rb.textContent = nextMan ? `MANUAL ${this.dmm.manualRangeMax ?? 20}V` : 'AUTO RANGE';
+    });
+    manRangeSel?.addEventListener('change', () => {
+      this.dmm.manualRangeMax = Number(manRangeSel.value);
+      const rb = this.rootEl.querySelector('#cl-dmm-range-badge');
+      if (rb) rb.textContent = `MANUAL ${this.dmm.manualRangeMax}V`;
+    });
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-jack]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const j = btn.dataset.dmmJack!;
+        if (j === 'com') return;
+        this.dmm.activeJack = j as 'vohm' | 'ma' | '10a';
+        this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-jack]').forEach((b) => {
+          if (b.dataset.dmmJack === 'com') return;
+          b.classList.toggle('active-jack', b.dataset.dmmJack === j);
+        });
+        this.audio.playSwitchClick(true);
+      });
+    });
+
+    // Scope V-Pos / H-Pos / Trigger Source controls
+    const bindScopeOffset = (sel: string, lblSel: string, key: 'ch1OffsetDiv' | 'ch2OffsetDiv' | 'hOffsetDiv') => {
+      this.rootEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (e) => {
+        const val = Number((e.target as HTMLInputElement).value);
+        this.scopeCfg[key] = val;
+        const l = this.rootEl.querySelector(lblSel);
+        if (l) l.textContent = val.toFixed(1);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      });
+    };
+    bindScopeOffset('#cl-scope-o1', '#cl-scope-o1-lbl', 'ch1OffsetDiv');
+    bindScopeOffset('#cl-scope-o2', '#cl-scope-o2-lbl', 'ch2OffsetDiv');
+    bindScopeOffset('#cl-scope-oh', '#cl-scope-oh-lbl', 'hOffsetDiv');
+
+    const trigSrcBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-trig-src');
+    trigSrcBtn?.addEventListener('click', () => {
+      this.scopeTrigger.source = this.scopeTrigger.source === 'ch1' ? 'ch2' : 'ch1';
+      trigSrcBtn.textContent = this.scopeTrigger.source.toUpperCase();
+    });
+
+    // Stop & Slow-Motion Speed Selector
+    this.rootEl.querySelector('#cl-btn-stop')?.addEventListener('click', () => {
+      this.running = false;
+      this.engine.setSimRunning(false);
+      this.solver.reset();
+      this.scope.clear();
+      const rb = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-run');
+      if (rb) {
+        rb.classList.remove('active');
+        rb.innerHTML = `${icon('play', 11)} 启动`;
+      }
+      const hdrBadge = document.getElementById('hdr-sim-status');
+      const hdrTxt = document.getElementById('hdr-sim-text');
+      hdrBadge?.classList.add('paused');
+      if (hdrTxt) hdrTxt.textContent = '已停止';
+    });
+    this.rootEl.querySelector<HTMLSelectElement>('#cl-sim-speed')?.addEventListener('change', (e) => {
+      this.simSpeed = Number((e.target as HTMLSelectElement).value) || 1.0;
     });
 
     // Stage 6: Teaching Mode Switcher (Study / Free / Exam) + Local Learning Profile Modal
@@ -2493,7 +2969,7 @@ export class CircuitLabController {
     });
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-cat]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        this.activeCategoryFilter = btn.dataset.cat as ComponentCategory | 'all';
+        this.activeCategoryFilter = btn.dataset.cat as ComponentCategory | 'all' | 'favorites' | 'recent';
         this.rootEl.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('active', b === btn));
         this.renderLibrary();
       });
@@ -2682,8 +3158,12 @@ export class CircuitLabController {
       this.engine.setSimRunning(this.running);
       runBtn.classList.toggle('active', this.running);
       runBtn.innerHTML = this.running
-        ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg> 运行'
-        : '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg> 暂停';
+        ? `${icon('pause', 11)} 运行`
+        : `${icon('play', 11)} 暂停`;
+      const hdrBadge = document.getElementById('hdr-sim-status');
+      const hdrTxt = document.getElementById('hdr-sim-text');
+      hdrBadge?.classList.toggle('paused', !this.running);
+      if (hdrTxt) hdrTxt.textContent = this.running ? '仿真运行' : '已暂停';
     });
     this.rootEl.querySelector('#cl-btn-reset-sim')!.addEventListener('click', () => {
       this.solver.reset();

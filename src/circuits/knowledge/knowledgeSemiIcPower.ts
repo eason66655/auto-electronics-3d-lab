@@ -184,8 +184,8 @@ export const SEMI_IC_POWER_KNOWLEDGE: Partial<Record<string, ComponentKnowledgeE
       '车载音响前置话筒/传感器微弱信号的共射极小信号电压放大级',
     ],
     dmmTestSteps: [
-      '拨至【二极管挡】找基极 B 与判 NPN：红表笔固定接某脚，黑表笔分别碰另两脚均显示 0.60–0.75V → 红笔所接必为 NPN 基极 B！',
-      '上述两次读数中，压降略大 5–15mV 的为发射极 E，略小的为集电极 C。',
+      '拨至【二极管挡】找基极 B 与判极性：红表笔固定接某脚，黑表笔分别碰另两脚均显示 0.55–0.75V（对调表笔均显 OL）→ 红笔所接必为 NPN 基极 B。',
+      '可靠区分发射极 E 与集电极 C 的方法：优先查阅厂商数据手册核对封装引脚（不同体系 TO-92 排列不同：美标 2N2222A/2N3904 平面朝前为 E-B-C，日标 2SC1815 为 E-C-B，欧标 BC547 为 C-B-E）；或使用万用表 hFE 插槽实测（正向放大倍数 β≈100–300 远大于 E/C 反接倒置 β_R≈2–10）。不可仅凭 BE/BC 结几毫伏压降微差作为唯一判断依据。',
       '测 C–E 间正反向均应显示 OL（若接近 0V 则已击穿短路）。',
     ],
     failureModes: [
@@ -224,7 +224,8 @@ export const SEMI_IC_POWER_KNOWLEDGE: Partial<Record<string, ComponentKnowledgeE
       '与 NPN 组成 OCL/OTL 互补推挽功放输出级（车载收音机/功放模块）',
     ],
     dmmTestSteps: [
-      '万用表【二极管挡】：黑表笔固定接某脚，红表笔分别碰另两脚均显示 0.60–0.75V → 黑笔所接必为 PNP 基极 B！',
+      '万用表【二极管挡】：黑表笔固定接某脚，红表笔分别碰另两脚均显示 0.55–0.75V（对调均显 OL）→ 黑笔所接必为 PNP 基极 B。',
+      '区分 E / C 引脚应查阅厂商数据手册（如 2N3906 平面朝前 E-B-C，2SA1015 为 E-C-B）或利用万用表 hFE 插槽比较正向放大倍数与倒置放大倍数差异。',
       '测 C–E 间正反向均应为 OL；若对调表笔仍导通则说明已击穿。',
     ],
     failureModes: [
@@ -449,7 +450,7 @@ export const SEMI_IC_POWER_KNOWLEDGE: Partial<Record<string, ComponentKnowledgeE
     pinGuide: [
       { pinId: 'in_p', name: 'IN+ (同相输入)', role: '被比较信号或基准端', desc: '当 V(IN+) > V(IN−) 时输出立即翻转至高电平！' },
       { pinId: 'in_n', name: 'IN− (反相输入)', role: '阈值基准或信号端', desc: '当 V(IN+) < V(IN−) 时输出立即翻转至低电平！' },
-      { pinId: 'out', name: 'OUT (判决输出)', role: '二值高低电平输出', desc: '非黑即白：只有高/低两态（仿真器按推挽建模，实物 LM393 需外接上拉电阻）。' },
+      { pinId: 'out', name: 'OUT (开集电极输出)', role: 'NPN 灌电流输出', desc: 'TI LM393 实片为开集电极（Open-Collector）输出级，输出高电平必须外接上拉电阻 Rpu 至正电源；低电平时内部 NPN 饱和灌流（典型 16mA）。' },
       { pinId: 'vcc', name: 'VCC', role: '电源正极', desc: '单电源 2–36V 宽压工作。' },
       { pinId: 'gnd', name: 'GND', role: '电源地', desc: '参考地 0V。' },
     ],
@@ -459,7 +460,7 @@ export const SEMI_IC_POWER_KNOWLEDGE: Partial<Record<string, ComponentKnowledgeE
     demoKind: 'comp_thresh',
     demoTitle: '交互演示：拖动传感器电压跨越单限/滞回阈值观察抗抖动翻转',
     commonModels: [
-      { model: 'TI LM393P / LM2903 (车规双比较器)', manufacturer: 'Texas Instruments', specs: 'VCC=2–36V · 响应时间 1.3μs · 开漏输出需上拉电阻', datasheetUrl: 'https://www.ti.com/lit/ds/symlink/lm393.pdf' },
+      { model: 'TI LM393P / LM2903 (车规双比较器)', manufacturer: 'Texas Instruments', specs: 'VCC=2–36V · 响应时间 1.3μs · 开集电极 OC 输出（需上拉电阻，典型灌流 16mA）', datasheetUrl: 'https://www.ti.com/lit/ds/symlink/lm393.pdf' },
     ],
     autoApplications: [
       '发动机磁电式曲轴位置传感器（CKP）正弦波→方波整形电路（过零滞回比较器）',
@@ -470,7 +471,7 @@ export const SEMI_IC_POWER_KNOWLEDGE: Partial<Record<string, ComponentKnowledgeE
       '验证逻辑：IN+ 比 IN− 高 0.1V 以上时 OUT 必为高电平，反之必为低电平；若实物 LM393 输出恒为 0V，检查是否漏接输出上拉电阻！',
     ],
     failureModes: [
-      { cause: '实物应用遗漏开漏输出上拉电阻（常见设计失误）', symptom: '无论输入怎么变，输出端永远量不到高电平。' },
+      { cause: '实物应用遗漏开集电极（OC）输出上拉电阻，或直接对地接重负载产生分压拉低', symptom: '漏接上拉时输出恒为 0V；接对地重负载时高电平被 Rpu 与负载分压大幅拉低。' },
       { cause: '未加迟滞反馈在临界点叠加干扰噪声', symptom: '输出高频抖动，导致后端继电器发出“哒哒哒”蜂鸣颤动。' },
     ],
   },

@@ -11,6 +11,7 @@ import {
 } from '../systems/ems/emsWorkOrders';
 import type { CameraPreset, ClipAxis, RpmPreset, SystemId } from '../types/lab';
 import { ECUOscilloscope } from './Oscilloscope';
+import { icon } from './icons';
 
 export class UIController {
   private readonly engine: LabEngine;
@@ -214,7 +215,7 @@ export class UIController {
               <span class="tree-code">${meta.code}</span>
             </span>
           </button>
-          <button class="tree-eye-btn" type="button" title="显示/隐藏此零件" data-visible="true">👁</button>
+          <button class="tree-eye-btn" type="button" title="显示/隐藏此零件" data-visible="true">${icon('eye', 13)}</button>
         `;
 
         row.querySelector('.tree-select-btn')!.addEventListener('click', () => {
@@ -248,7 +249,7 @@ export class UIController {
       const eye = row.querySelector<HTMLButtonElement>('.tree-eye-btn');
       if (eye) {
         eye.dataset.visible = String(part.visible);
-        eye.textContent = part.visible ? '👁' : '✕';
+        eye.innerHTML = part.visible ? icon('eye', 13) : icon('eyeOff', 13);
       }
     });
   }

@@ -685,6 +685,94 @@ export class CircuitLabEngine {
     this.callbacks.onDocumentChanged();
   }
 
+  /** Syncs 3D meshes & wires after an external 2D Schematic drag/move */
+  public sync3DFromDocumentPositions(): void {
+    for (const comp of this.doc.components) {
+      const vis = this.visuals.get(comp.id);
+      if (vis) {
+        vis.root.position.set(comp.position[0], comp.position[1], comp.position[2]);
+        vis.root.rotation.y = comp.rotationY;
+      }
+    }
+    this.updateSelectionRing();
+    this.rebuildWires();
+    this.callbacks.onDocumentChanged();
+  }
+
+  public connectWireExternal(from: WireEndpoint, to: WireEndpoint): void {
+    this.commitWire(from, to);
+  }
+
+  public deleteItemsExternal(compIds: string[], wireIds: string[]): void {
+    if (compIds.length === 0 && wireIds.length === 0) return;
+    this.recordUndoSnapshot();
+    const compSet = new Set(compIds);
+    const wireSet = new Set(wireIds);
+    this.doc.components = this.doc.components.filter((c) => !compSet.has(c.id));
+    this.doc.wires = this.doc.wires.filter(
+      (w) =>
+        !wireSet.has(w.id) &&
+        !(w.from.componentId && compSet.has(w.from.componentId)) &&
+        !(w.to.componentId && compSet.has(w.to.componentId))
+    );
+    for (const id of compSet) {
+      const vis = this.visuals.get(id);
+      if (vis) {
+        this.componentGroup.remove(vis.root);
+        vis.cleanupOverlays();
+        this.visuals.delete(id);
+      }
+    }
+    this.selectedCompId = null;
+    this.selectedWireId = null;
+    this.selectionRing.visible = false;
+    this.rebuildWires();
+    this.callbacks.onSelectionChanged(null, null);
+    this.callbacks.onDocumentChanged();
+  }
+
+  public rotateItemsExternal(compIds: string[]): void {
+    if (compIds.length === 0) return;
+    this.recordUndoSnapshot();
+    for (const id of compIds) {
+      const comp = this.doc.components.find((c) => c.id === id);
+      const vis = this.visuals.get(id);
+      if (comp && vis) {
+        comp.rotationY = (comp.rotationY + Math.PI / 2) % (Math.PI * 2);
+        vis.root.rotation.y = comp.rotationY;
+      }
+    }
+    this.rebuildWires();
+    this.callbacks.onDocumentChanged();
+  }
+
+  public pasteComponentsExternal(clones: PlacedComponent[]): void {
+    if (clones.length === 0) return;
+    this.recordUndoSnapshot();
+    for (const comp of clones) {
+      this.doc.components.push(comp);
+      const vis = buildComponentVisual(comp, this.mats);
+      vis.labelObj.visible = this.labelsVisible;
+      vis.labelEl.style.display = this.labelsVisible ? '' : 'none';
+      this.visuals.set(comp.id, vis);
+      this.componentGroup.add(vis.root);
+    }
+    this.selectComponent(clones[0].id);
+    this.callbacks.onDocumentChanged();
+  }
+
+  public getPendingProbeSlot(): ProbeTargetSlot {
+    return this.pendingProbeSlot;
+  }
+
+  public getActiveWireColor(): string {
+    return this.activeWireColor;
+  }
+
+  public getFlowMode(): CurrentFlowMode {
+    return this.wiresVisual.getFlowMode ? this.wiresVisual.getFlowMode() : 'conventional';
+  }
+
   public selectComponent(compId: string | null): void {
     this.selectedCompId = compId;
     this.selectedWireId = null;

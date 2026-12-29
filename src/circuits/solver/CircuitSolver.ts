@@ -970,12 +970,26 @@ export class CircuitSolver {
           this.stampG(A, n, pins.out, pins.gnd, 1e-5);
           return;
         }
-        const hyst = Number(p.hysteresisMv ?? 20) * 1e-3;
+        // hysteresisMv is TOTAL hysteresis window ΔV_H (mV); symmetric half-width = ±ΔV_H/2
+        const halfHyst = Number(p.hysteresisMv ?? 40) * 0.5 * 1e-3;
         const prevHigh = Boolean(this.mem.compHigh.get(comp.id));
         const vDiff = V[pins.in_p] - V[pins.in_n];
-        const isHigh = prevHigh ? vDiff > -hyst : vDiff > hyst;
-        const vOut = isHigh ? vcc - 0.15 : gnd + 0.08;
-        this.stampThevenin(A, bVec, n, pins.out, pins.gnd, vOut - gnd, 25);
+        const isHigh = prevHigh ? vDiff > -halfHyst : vDiff > halfHyst;
+        const stage = String(p.outputStage ?? 'push_pull');
+
+        if (stage === 'open_collector') {
+          // Authentic TI LM393 Open-Collector NPN output stage:
+          // HIGH -> output NPN OFF (High-Z 10MΩ, relies on external pull-up resistor R_pu!)
+          // LOW  -> output NPN saturated to GND (V_ce0=0.08V + I_sink * R_sat, R_sat=12Ω)
+          if (isHigh) {
+            this.stampG(A, n, pins.out, pins.gnd, 1e-7);
+          } else {
+            this.stampThevenin(A, bVec, n, pins.out, pins.gnd, 0.08, 12);
+          }
+        } else {
+          const vOut = isHigh ? vcc - 0.15 : gnd + 0.08;
+          this.stampThevenin(A, bVec, n, pins.out, pins.gnd, vOut - gnd, 25);
+        }
         return;
       }
 
@@ -1559,22 +1573,37 @@ export class CircuitSolver {
         const vcc = pinVoltages.vcc;
         const gnd = pinVoltages.gnd;
         const vSpan = vcc - gnd;
-        const hyst = Number(p.hysteresisMv ?? 20) * 1e-3;
+        const halfHyst = Number(p.hysteresisMv ?? 40) * 0.5 * 1e-3;
         const prev = Boolean(this.mem.compHigh.get(comp.id));
         const diff = pinVoltages.in_p - pinVoltages.in_n;
-        const hi = prev ? diff > -hyst : diff > hyst;
+        const hi = prev ? diff > -halfHyst : diff > halfHyst;
         this.mem.compHigh.set(comp.id, hi);
+        const stage = String(p.outputStage ?? 'push_pull');
         voltageDrop = pinVoltages.out - gnd;
         if (vSpan >= 1.5) {
-          const vIdeal = hi ? vcc - 0.15 : gnd + 0.08;
-          const iOut = (vIdeal - pinVoltages.out) / 25;
           const iQ = vSpan / 15000;
+          let iOut = 0;
+          if (stage === 'open_collector') {
+            iOut = hi ? -(pinVoltages.out - gnd) * 1e-7 : ((gnd + 0.08) - pinVoltages.out) / 12;
+          } else {
+            const vIdeal = hi ? vcc - 0.15 : gnd + 0.08;
+            iOut = (vIdeal - pinVoltages.out) / 25;
+          }
           pinCurrents.out = -iOut;
           pinCurrents.vcc = iQ;
           pinCurrents.gnd = -(iQ - iOut);
           current = iOut;
-          power = Math.abs(vSpan * iQ) + Math.abs((vIdeal - pinVoltages.out) * iOut);
-          statusText = hi ? `输出高 (${pinVoltages.out.toFixed(2)}V · ${(iOut * 1000).toFixed(1)}mA)` : `输出低 (${pinVoltages.out.toFixed(2)}V)`;
+          const vDropOut = iOut >= 0 ? Math.max(0, vcc - pinVoltages.out) : Math.max(0, pinVoltages.out - gnd);
+          power = Math.abs(vSpan * iQ) + Math.abs(vDropOut * iOut);
+          if (stage === 'open_collector') {
+            statusText = hi
+              ? `开集高阻/上拉高 (${pinVoltages.out.toFixed(2)}V)`
+              : `开集导通灌流 (${pinVoltages.out.toFixed(2)}V · 灌流${(Math.abs(iOut) * 1000).toFixed(1)}mA)`;
+          } else {
+            statusText = hi
+              ? `输出高 (${pinVoltages.out.toFixed(2)}V · ${(iOut * 1000).toFixed(1)}mA)`
+              : `输出低 (${pinVoltages.out.toFixed(2)}V)`;
+          }
         } else {
           statusText = '未供电';
         }

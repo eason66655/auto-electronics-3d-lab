@@ -125,7 +125,7 @@ export interface CircuitDocument {
 
 export type CurrentFlowMode = 'conventional' | 'electron' | 'both';
 
-export type MultimeterMode = 'dcv' | 'acv' | 'dca' | 'ohm' | 'continuity';
+export type MultimeterMode = 'dcv' | 'acv' | 'dca' | 'ohm' | 'diode' | 'continuity';
 
 export type WaveformType = 'sine' | 'square' | 'triangle' | 'pwm';
 
@@ -152,6 +152,9 @@ export interface OscilloscopeConfig {
   timebaseMsPerDiv: number;
   ch1VPerDiv: number;
   ch2VPerDiv: number;
+  ch1OffsetDiv?: number;
+  ch2OffsetDiv?: number;
+  hOffsetDiv?: number;
   ch1Probe: WireEndpoint | null;
   ch2Probe: WireEndpoint | null;
 }
@@ -160,6 +163,9 @@ export interface MultimeterConfig {
   mode: MultimeterMode;
   redProbe: WireEndpoint | null;
   blackProbe: WireEndpoint | null;
+  rangeMode?: 'auto' | 'manual';
+  manualRangeMax?: number;
+  activeJack?: 'vohm' | 'ma' | '10a';
 }
 
 export interface ComponentRuntimeState {

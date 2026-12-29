@@ -129,6 +129,10 @@ export class WireVisualManager {
     this.flowMode = mode;
   }
 
+  public getFlowMode(): CurrentFlowMode {
+    return this.flowMode;
+  }
+
   public setVoltageHeatmap(enabled: boolean): void {
     this.voltageHeatmap = enabled;
     if (!enabled && this.analysisMode !== 'node_voltage' && this.analysisMode !== 'ac_small_signal') {

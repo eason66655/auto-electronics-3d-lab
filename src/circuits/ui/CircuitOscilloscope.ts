@@ -179,6 +179,10 @@ export class CircuitBenchOscilloscope {
     this.viewingHistory = null;
   }
 
+  public exportPngDataUrl(): string {
+    return this.canvas.toDataURL('image/png');
+  }
+
   public pushSample(sample: ScopeSample): void {
     this.samples.push(sample);
     if (this.samples.length > this.maxSamples) {
@@ -333,8 +337,10 @@ export class CircuitBenchOscilloscope {
       }
     }
 
+    const hShiftSec = ((cfg.hOffsetDiv ?? 0) * tb) / 1000;
+    tStart -= hShiftSec;
     const tEnd = tStart + totalWindowSec;
-    const drawChannel = (channel: 'ch1' | 'ch2', color: string, vPerDiv: number) => {
+    const drawChannel = (channel: 'ch1' | 'ch2', color: string, vPerDiv: number, vOffsetDiv: number) => {
       ctx.strokeStyle = color;
       ctx.lineWidth = 1.85;
       ctx.beginPath();
@@ -345,15 +351,15 @@ export class CircuitBenchOscilloscope {
         const val = s[channel];
         if (val === null) { started = false; continue; }
         const px = ((s.t - tStart) / totalWindowSec) * W;
-        const py = Math.max(2, Math.min(H - 2, zeroY - (val / Math.max(0.01, vPerDiv)) * stepY));
+        const py = Math.max(2, Math.min(H - 2, zeroY - (val / Math.max(0.01, vPerDiv) + vOffsetDiv) * stepY));
         if (!started) { ctx.moveTo(px, py); started = true; }
         else ctx.lineTo(px, py);
       }
       ctx.stroke();
     };
 
-    if (cfg.ch1Probe || this.viewingHistory) drawChannel('ch1', '#facc15', v1Div);
-    if (cfg.ch2Probe || this.viewingHistory) drawChannel('ch2', '#22d3ee', v2Div);
+    if (cfg.ch1Probe || this.viewingHistory) drawChannel('ch1', '#facc15', v1Div, cfg.ch1OffsetDiv ?? 0);
+    if (cfg.ch2Probe || this.viewingHistory) drawChannel('ch2', '#22d3ee', v2Div, cfg.ch2OffsetDiv ?? 0);
 
     // Trigger Level dashed hairline + marker
     if (trigger?.enabled) {

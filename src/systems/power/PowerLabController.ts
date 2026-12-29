@@ -1,4 +1,6 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { attachPanelResizer } from '../../ui/PanelResizer';
+import { icon } from '../../ui/icons';
 import { autoSound } from '../../game/AutoSoundEngine';
 import { garageCareer } from '../../game/GarageCareer';
 import { repairJuice } from '../../game/RepairJuiceFX';
@@ -115,8 +117,10 @@ export class PowerLabController {
     this.engine.setTestPointsVisible(false);
     this.setOpenTool(null);
     garageCareer.subscribe(() => this.syncThermal());
+    const pwLeft = this.rootEl.querySelector<HTMLElement>('#pw-panel-left');
+    if (pwLeft) attachPanelResizer(pwLeft, 'left');
     if (window.matchMedia('(max-width: 860px)').matches) {
-      this.rootEl.querySelector('#pw-panel-left')?.classList.add('collapsed');
+      pwLeft?.classList.add('collapsed');
     }
   }
 
@@ -263,7 +267,7 @@ export class PowerLabController {
         <div class="dock-row" id="pw-ign-group" title="汽车点火钥匙开关">
           <button class="seg-btn" data-pw-ign="off">OFF</button>
           <button class="seg-btn active" data-pw-ign="ig">IG</button>
-          <button class="play-btn pw-start-btn" id="pw-btn-start" title="点击拧钥匙起动发动机，观察起动机齿轮前移啮合与电瓶压降">🔑 起动</button>
+          <button class="play-btn pw-start-btn" id="pw-btn-start" title="点击拧钥匙起动发动机，观察起动机齿轮前移啮合与电瓶压降">${icon('play', 12)} 起动</button>
         </div>
 
         <div class="dock-divider"></div>
@@ -276,8 +280,8 @@ export class PowerLabController {
         <div class="dock-divider"></div>
 
         <div class="dock-row" id="pw-load-group">
-          <button class="seg-btn" data-pw-load="headlights" title="前照大灯 12A 负载">💡大灯</button>
-          <button class="seg-btn" data-pw-load="defogger" title="后窗电热除霜 18A 负载">🔥除霜</button>
+          <button class="seg-btn" data-pw-load="headlights" title="前照大灯 12A 负载">大灯 12A</button>
+          <button class="seg-btn" data-pw-load="defogger" title="后窗电热除霜 18A 负载">除霜 18A</button>
         </div>
 
         <div class="dock-divider"></div>

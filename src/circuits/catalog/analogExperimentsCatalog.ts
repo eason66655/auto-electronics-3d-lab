@@ -311,35 +311,39 @@ export const ANALOG_EXPERIMENTS_CATALOG: ExperimentSpec[] = [
     enTitle: 'Single-Threshold Voltage Comparator Lab',
     category: '模拟电子技术',
     difficulty: '基础',
-    purpose: '掌握开环电压比较器将连续模拟正弦/三角波整形为方波的工作原理，明确区分线性放大区与非线性饱和翻转区（虚短不成立！）。',
-    requiredParts: ['10V 直流电源 ×1', '信号发生器 (三角波) ×1', '10kΩ 阈值电位器 RV1 ×1', 'LM393 比较器 ×1', '470Ω + 绿色 LED ×1'],
+    purpose: '掌握 LM393 开集电极（Open-Collector）单限电压比较器的外部上拉电阻配置、低电平灌电流驱动及波形整形原理，明确开环比较器禁止套用运放虚短。',
+    requiredParts: ['10V 直流电源 ×1', '信号发生器 (三角波) ×1', '10kΩ 阈值电位器 RV1 ×1', 'LM393 开集电极比较器 ×1', '2.2kΩ 上拉电阻 Rpu ×1', '680Ω 限流电阻 + 绿色 LED ×1'],
     schematicAscii: `
-  [GEN 三角波 0–10V] ──▶ IN+(3) ┌────────┐
-                                │ LM393  │──▶ OUT ──▶ CH2 & [470Ω] ─▶ [LED]
-  [RV1 50% → Vref=5V] ─▶ IN−(2) └────────┘  (开环无负反馈 → 虚短禁止套用!)`,
+                                 ┌──[Rpu 2.2kΩ]──┬──[R1 680Ω]─▶[LED]─┐
+  [GEN 三角波 1–9V] ─▶ IN+(3) ┌──┴───┐           │                   │
+                              │LM393 │──▶ OUT ───┴───────────────────┘ (灌流驱动)
+  [RV1 50% → 5.0V] ──▶ IN−(2) │ (OC) │   高电平截止: V_OH = VCC = 10.00V
+                              └──────┘   低电平饱和: V_OL = 0.08 + I_sink·12Ω ≈ 0.27V`,
     steps: [
-      '10V 电源接 LM393 供电端，并经 10kΩ 电位器 RV1（中间位 50%）向 IN− 提供 5.0V 参考门限电压。',
-      '信号发生器输出 0–10V 三角波（直流偏置 5V，幅值 4V）接入同相输入端 IN+。',
-      '比较器输出端接入示波器 CH2，并经 470Ω 限流电阻驱动指示 LED。',
+      '10V 电源接 LM393 供电端，并经 10kΩ 电位器 RV1（50%）向 IN− 提供 5.0V 参考门限电压。',
+      '信号发生器输出 1–9V 三角波（直流偏置 5V，幅值 4V）接入同相输入端 IN+。',
+      'LM393 为开集电极（OC）输出，必须在 VCC(10V) 与 OUT 之间接 2.2kΩ 外部上拉电阻 Rpu 才能输出高电平。',
+      '指示 LED 采用 LM393 标准低电平灌电流（Sinking）接法：VCC → 680Ω → LED → OUT（避免对高电平产生分压拉低）。',
     ],
-    principle: '单限比较器开环工作（没有负反馈！），内部增益极高，因此“虚短”绝不成立！只要 Vin 略高于 Vref（5.0V），输出瞬间跳变至正饱和（~9.85V）；只要 Vin 略低于 Vref，输出瞬间跌至低电平（~0.08V），把缓慢三角波/传感器正弦波整形成陡峭数字方波！',
-    operationGuide: '打开示波器观察 CH1（三角波）穿越 5V 门限时 CH2（方波）的精准垂直跳变；拖动电位器 RV1 改变门限电压，观察输出方波占空比如何同步连续变化（简易模拟 PWM 生成原理！）！',
-    expectedResult: 'RV1=50%（Vref=5V）时输出 50% 占空比方波（0.08V ↔ 9.85V）；调高 Vref 占空比减小，调低 Vref 占空比增大。',
+    principle: 'TI LM393 内部输出级为开集电极 NPN 三极管（无内部上拉管），工作在开环非线性区，严禁套用虚短。当 Vin > Vref（5.0V）时输出管截止呈高阻态，由上拉电阻 Rpu(2.2kΩ) 将 OUT 完整拉至 V_OH = 10.00V（LED 两端同电位熄灭）；当 Vin < Vref 时输出管饱和导通（Vce0≈0.08V、饱和内阻 R_sat≈12Ω），同时吸收 Rpu 支路（4.4mA）与 LED 支路（11.1mA）共约 15.5mA 灌电流（符合 TI LM393 16mA 典型灌流规格），输出低电平 V_OL = 0.08 + 0.0155×12 ≈ 0.27V，实测峰峰值 Vpp ≈ 9.73V。',
+    operationGuide: '打开示波器观察 CH1（三角波）穿越 5V 门限时 CH2（方波）的精准翻转（高电平 10.00V、低电平 ≈0.27V、峰峰值 ≈9.73V）；可尝试拆掉上拉电阻 Rpu 观察开集电极无法输出高电平的现象，或调 RV1 改变占空比。',
+    expectedResult: 'RV1=50%（Vref=5.0V）时输出 50% 占空比方波：V_OH = 10.00V，V_OL ≈ 0.27V（灌电流 ≈15.5mA），Vpp ≈ 9.73V；调高 Vref 占空比减小。',
     questions: [
-      '为什么比较器中绝对不能套用运放的“虚短（V+ = V−）”结论？',
-      '单限比较器在输入信号叠加微小电磁干扰噪声时，在阈值附近会出现什么问题？如何解决？',
+      '为什么真实 LM393 比较器输出端必须外接上拉电阻 Rpu？若直接把 LED 接在 OUT 与 GND 之间会出现什么分压现象？',
+      '为什么比较器中绝对不能套用运放的“虚短（V+ = V−）”结论？单限比较器在临界点遇干扰噪声如何改进？',
     ],
     circuit: {
       version: 1,
-      name: '19 单限电压比较器实验',
+      name: '19 单限电压比较器实验 (LM393 开集电极)',
       breadboardEnabled: false,
       components: [
         { id: 'vcc', type: 'dc_source', label: 'VCC (10V)', position: [-4.0, 0, -1.4], rotationY: 0, params: { voltage: 10 } },
         { id: 'gen1', type: 'sig_gen', label: 'VIN (三角波)', position: [-4.0, 0, 0.8], rotationY: 0, params: {} },
         { id: 'rv1', type: 'potentiometer', label: 'RV1 (阈值5V)', position: [-1.4, 0, -1.4], rotationY: 0, params: { resistance: 10000, positionPct: 50 } },
-        { id: 'cmp1', type: 'comparator', label: 'U1 (LM393)', position: [0.6, 0, 0.0], rotationY: 0, params: { hysteresisMv: 10 } },
-        { id: 'rled', type: 'resistor', label: 'R1 (470Ω)', position: [2.6, 0, 0.5], rotationY: 0, params: { resistance: 470, powerRating: 0.5 } },
-        { id: 'led1', type: 'led', label: '输出LED', position: [4.0, 0, -0.3], rotationY: Math.PI / 2, params: { color: 'green', maxCurrentMa: 30 } },
+        { id: 'cmp1', type: 'comparator', label: 'U1 (LM393 OC)', position: [0.6, 0, 0.0], rotationY: 0, params: { hysteresisMv: 20, outputStage: 'open_collector' } },
+        { id: 'rpu', type: 'resistor', label: 'Rpu (2.2kΩ上拉)', position: [2.3, 0, -1.4], rotationY: 0, params: { resistance: 2200, powerRating: 0.25 } },
+        { id: 'rled', type: 'resistor', label: 'R1 (680Ω)', position: [2.6, 0, 0.6], rotationY: 0, params: { resistance: 680, powerRating: 0.5 } },
+        { id: 'led1', type: 'led', label: '灌流LED', position: [4.1, 0, -0.2], rotationY: Math.PI / 2, params: { color: 'green', maxCurrentMa: 30 } },
         { id: 'gnd1', type: 'ground', label: 'GND', position: [-1.8, 0, 2.0], rotationY: 0, params: {} },
       ],
       wires: [
@@ -351,9 +355,11 @@ export const ANALOG_EXPERIMENTS_CATALOG: ExperimentSpec[] = [
         w('w6', 'vcc', 'pos', 'rv1', 'a', '#ef4444'),
         w('w7', 'rv1', 'b', 'gnd1', 'gnd', '#1e293b'),
         w('w8', 'rv1', 'w', 'cmp1', 'in_n', '#22c55e'),
-        w('w9', 'cmp1', 'out', 'rled', '1', '#38bdf8'),
-        w('w10', 'rled', '2', 'led1', 'a', '#38bdf8'),
-        w('w11', 'led1', 'k', 'gnd1', 'gnd', '#1e293b'),
+        w('w9', 'vcc', 'pos', 'rpu', '1', '#ef4444'),
+        w('w10', 'rpu', '2', 'cmp1', 'out', '#38bdf8'),
+        w('w11', 'vcc', 'pos', 'rled', '1', '#ef4444'),
+        w('w12', 'rled', '2', 'led1', 'a', '#f59e0b'),
+        w('w13', 'led1', 'k', 'cmp1', 'out', '#38bdf8'),
       ],
     },
     recommendedInstruments: {
@@ -406,7 +412,7 @@ export const ANALOG_EXPERIMENTS_CATALOG: ExperimentSpec[] = [
         { id: 'gen1', type: 'sig_gen', label: 'VIN (三角波)', position: [-2.4, 0, 1.4], rotationY: 0, params: {} },
         { id: 'r1', type: 'resistor', label: 'R1 (10kΩ)', position: [-1.4, 0, -0.4], rotationY: 0, params: { resistance: 10000, powerRating: 0.25 } },
         { id: 'rf', type: 'resistor', label: 'Rf 正反馈(20kΩ)', position: [1.4, 0, -1.5], rotationY: 0, params: { resistance: 20000, powerRating: 0.25 } },
-        { id: 'cmp1', type: 'comparator', label: 'U1 (LM393)', position: [1.2, 0, 0.2], rotationY: 0, params: { hysteresisMv: 10 } },
+        { id: 'cmp1', type: 'comparator', label: 'U1 (推挽比较器)', position: [1.2, 0, 0.2], rotationY: 0, params: { hysteresisMv: 20, outputStage: 'push_pull' } },
         { id: 'rl', type: 'resistor', label: 'RL (10kΩ)', position: [3.6, 0, 0.2], rotationY: Math.PI / 2, params: { resistance: 10000, powerRating: 0.25 } },
         { id: 'gnd1', type: 'ground', label: 'GND', position: [-4.4, 0, 2.0], rotationY: 0, params: {} },
       ],

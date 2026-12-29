@@ -1,4 +1,6 @@
 import { LabAudioEngine } from '../../circuits/audio/LabAudioEngine';
+import { attachPanelResizer } from '../../ui/PanelResizer';
+import { icon } from '../../ui/icons';
 import { autoSound } from '../../game/AutoSoundEngine';
 import { garageCareer } from '../../game/GarageCareer';
 import { repairJuice } from '../../game/RepairJuiceFX';
@@ -108,8 +110,10 @@ export class CanLabController {
     this.syncDockControls();
     this.setOpenTool(null);
     garageCareer.subscribe(() => this.syncThermal());
+    const cnLeft = this.rootEl.querySelector<HTMLElement>('#cn-panel-left');
+    if (cnLeft) attachPanelResizer(cnLeft, 'left');
     if (window.matchMedia('(max-width: 860px)').matches) {
-      this.rootEl.querySelector('#cn-panel-left')?.classList.add('collapsed');
+      cnLeft?.classList.add('collapsed');
     }
   }
 
@@ -256,8 +260,8 @@ export class CanLabController {
       <!-- BOTTOM INDUSTRIAL CAN NETWORK CONTROL DOCK (Streamlined Clean Studio Bar) -->
       <section class="control-dock cl-dock pw-dock">
         <div class="dock-row">
-          <button class="play-btn pw-start-btn" id="cn-btn-arb" title="让 ECM (0x100) 与 BCM (0x340) 同时发帧，慢动作演示非破坏性逐位仲裁">⚡ 触发碰撞仲裁</button>
-          <button class="seg-btn active" id="cn-btn-r2" title="插拔末端 120Ω 终端电阻 R2，对比 60Ω 干净方波 vs 120Ω 振铃">🔌 R2已插 (60Ω)</button>
+          <button class="play-btn pw-start-btn" id="cn-btn-arb" title="让 ECM (0x100) 与 BCM (0x340) 同时发帧，慢动作演示非破坏性逐位仲裁">${icon('zap', 12)} 触发碰撞仲裁</button>
+          <button class="seg-btn active" id="cn-btn-r2" title="插拔末端 120Ω 终端电阻 R2，对比 60Ω 干净方波 vs 120Ω 振铃">R2 已插 (60Ω)</button>
         </div>
 
         <div class="dock-divider"></div>
@@ -653,7 +657,7 @@ export class CanLabController {
     const r2Btn = this.rootEl.querySelector<HTMLButtonElement>('#cn-btn-r2');
     if (r2Btn) {
       r2Btn.classList.toggle('active', r2Installed);
-      r2Btn.textContent = r2Installed ? '🔌 R2已插 (60Ω)' : '⚠ R2拔除 (120Ω)';
+      r2Btn.textContent = r2Installed ? 'R2 已插 (60Ω)' : 'R2 拔除 (120Ω)';
     }
   }
 

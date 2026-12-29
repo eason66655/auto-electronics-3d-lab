@@ -6,7 +6,9 @@ import {
 import { ALL_EXPERIMENTS } from '../catalog/allExperiments.ts';
 import { ANALOG_EXPERIMENTS_CATALOG } from '../catalog/analogExperimentsCatalog.ts';
 import { EXPERIMENT_ANSWERS, gradeExperimentWork } from '../catalog/experimentGrading.ts';
+import { evaluateDedicatedTheory } from '../catalog/experimentTheoryEngine.ts';
 import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog.ts';
+import { COMPONENT_KNOWLEDGE } from '../knowledge/componentKnowledge.ts';
 import { CircuitSolver } from './CircuitSolver.ts';
 import { computeScopeAutoStats } from '../ui/CircuitOscilloscope.ts';
 import { generateRandomExamPaper, gradeExamPaper } from '../ui/ExamModeEngine.ts';
@@ -333,14 +335,33 @@ function runAllTests(): void {
     results.push(`PASS Exp15–18 Op-Amp Suite: Inv=${v15Out.toFixed(2)}V, Follow=${v16Out.toFixed(2)}V, Add=${v17Out.toFixed(2)}V, Sub=${v18a.toFixed(2)}V (CMRR=${v18b.toFixed(2)}V)`);
   }
 
-  // 14. Exp 19 & 20: Single-Threshold & Hysteresis (Schmitt) Comparators
+  // 14. Exp 19 & 20: TI LM393 Open-Collector Comparator & Hysteresis (Schmitt) Comparator
   {
     const byId = (id: string) => ANALOG_EXPERIMENTS_CATALOG.find((e) => e.id === id)!;
     const d19 = cloneDoc(byId('exp_19_single_comp').circuit);
     const s19 = new CircuitSolver();
     const sp19Lo = s19.step(d19, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 3.0 });
     const sp19Hi = s19.step(d19, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 7.0 });
-    assert(sp19Lo.components.get('cmp1')!.pinVoltages.out < 0.5 && sp19Hi.components.get('cmp1')!.pinVoltages.out > 9.0, 'Exp19 Single Comparator failed');
+    const v19Lo = sp19Lo.components.get('cmp1')!.pinVoltages.out;
+    const v19Hi = sp19Hi.components.get('cmp1')!.pinVoltages.out;
+    const v19Pp = v19Hi - v19Lo;
+    const iLedLoMa = Math.abs(sp19Lo.components.get('led1')!.current) * 1000;
+    const iLedHiMa = Math.abs(sp19Hi.components.get('led1')!.current) * 1000;
+    assert(v19Hi > 9.95 && v19Lo > 0.18 && v19Lo < 0.38 && v19Pp > 9.60 && v19Pp < 9.85,
+      `Exp19 LM393 OC mismatch: V_OH=${v19Hi.toFixed(3)}V, V_OL=${v19Lo.toFixed(3)}V, Vpp=${v19Pp.toFixed(3)}V`);
+    assert(iLedLoMa > 8 && iLedHiMa < 0.1, `Exp19 active-low sinking LED failed: Lo=${iLedLoMa.toFixed(1)}mA, Hi=${iLedHiMa.toFixed(2)}mA`);
+
+    // Verify genuine Open-Collector physics: removing Rpu & LED pull-up prevents output from driving HIGH!
+    const d19NoPu = cloneDoc(d19);
+    d19NoPu.wires = d19NoPu.wires.filter((w) => !['w9', 'w10', 'w11', 'w12', 'w13'].includes(w.id));
+    d19NoPu.components.push({ id: 'r_pd', type: 'resistor', label: 'Rpd', position: [3, 0, 0], rotationY: 0, params: { resistance: 10000 } });
+    d19NoPu.wires.push(
+      { id: 'w_pd1', from: { kind: 'pin', componentId: 'cmp1', pinId: 'out' }, to: { kind: 'pin', componentId: 'r_pd', pinId: '1' }, color: '#94a3b8' },
+      { id: 'w_pd2', from: { kind: 'pin', componentId: 'r_pd', pinId: '2' }, to: { kind: 'pin', componentId: 'gnd1', pinId: 'gnd' }, color: '#111827' }
+    );
+    const sp19NoPu = new CircuitSolver().step(d19NoPu, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 7.0 });
+    const vNoPu = sp19NoPu.components.get('cmp1')!.pinVoltages.out;
+    assert(vNoPu < 0.05, `LM393 Open-Collector without pull-up MUST stay Hi-Z (~0V with 10k pull-down), got ${vNoPu.toFixed(3)}V`);
 
     const d20 = cloneDoc(byId('exp_20_hysteresis_comp').circuit);
     const s20 = new CircuitSolver();
@@ -355,7 +376,7 @@ function runAllTests(): void {
     const r4 = run20(4.0); // Still LOW (above 3.36V V_TH-)
     const r5 = run20(3.0); // Flips back HIGH!
     assert(r1 > 8 && r2 > 8 && r3 < 0.5 && r4 < 0.5 && r5 > 8, `Exp20 Schmitt hysteresis failed: ${[r1, r2, r3, r4, r5].map((x) => x.toFixed(1)).join(',')}`);
-    results.push(`PASS Exp19–20 Comparators: Single(0.1V/9.8V) & Schmitt Hysteresis Window (6.62V / 3.36V)`);
+    results.push(`PASS Exp19–20 Comparators: LM393 OC(V_OH=${v19Hi.toFixed(2)}V, V_OL=${v19Lo.toFixed(2)}V, Vpp=${v19Pp.toFixed(2)}V, NoPullUp=${vNoPu.toFixed(2)}V) & Schmitt(6.62V/3.36V)`);
   }
 
   // 15. Exp 21–24: BJT CE Amplifier, Q-Point Tuning, Cutoff/Saturation Distortion & AC/DC Path
@@ -626,6 +647,112 @@ function runAllTests(): void {
     const randPaper = generateRandomExamPaper(seededRng);
     assert(randPaper.questions.length === 3, 'Seeded random exam generation failed');
     results.push(`PASS Stage 6 Exam & Profile: Unwired(${badRes.totalScore}pt) vs Solved(${goodRes.totalScore}pt), Profile(done=${sum.completedCount}/28, wrong=${sum.unresolvedWrongCount})`);
+  }
+
+  // 21. V3.1 Regression Benchmarks: Exp15 Op-Amp (Default + Parametric Sweeps + Saturation),
+  //     Exp12 NTC Exact Hysteresis (ΔV_H=40mV, ±20mV), 28/28 Dedicated Theory Coverage & 36 Knowledge Rigor
+  {
+    const byId = (id: string) => ALL_EXPERIMENTS.find((e) => e.id === id)!;
+
+    // 21a. Exp 15 Inverting Op-Amp Regression Benchmark (4.00Vpp -> 8.00Vpp, 2Hz, 180°, Av=-2.00)
+    const exp15 = byId('exp_15_inv_opamp');
+    const d15 = cloneDoc(exp15.circuit);
+    const s15 = new CircuitSolver();
+    const gen15: SignalGenState = { ...defaultGen(), ...(exp15.recommendedInstruments?.sigGen ?? {}) };
+    const samples15: ScopeSample[] = [];
+    for (let k = 0; k < 750; k++) {
+      const sp = s15.step(d15, 0.002, defaultPsu(), gen15);
+      samples15.push({
+        t: sp.time,
+        ch1: sp.components.get('gen1')!.pinVoltages.out,
+        ch2: sp.components.get('u1')!.pinVoltages.out,
+      });
+    }
+    const st15 = computeScopeAutoStats(samples15, 1.5);
+    assert(st15.ch1Vpp !== null && Math.abs(st15.ch1Vpp - 4.0) < 0.08, `Exp15 CH1 Vpp expected 4.00V, got ${st15.ch1Vpp}`);
+    assert(st15.ch2Vpp !== null && Math.abs(st15.ch2Vpp - 8.0) < 0.15, `Exp15 CH2 Vpp expected 8.00V, got ${st15.ch2Vpp}`);
+    assert(st15.ch1Freq !== null && Math.abs(st15.ch1Freq - 2.0) < 0.15, `Exp15 CH1 Freq expected 2Hz, got ${st15.ch1Freq}`);
+    assert(st15.ch2Freq !== null && Math.abs(st15.ch2Freq - 2.0) < 0.15, `Exp15 CH2 Freq expected 2Hz, got ${st15.ch2Freq}`);
+    assert(st15.phaseDiffDeg !== null && Math.abs(Math.abs(st15.phaseDiffDeg) - 180) < 4.0, `Exp15 Phase expected ±180°, got ${st15.phaseDiffDeg}`);
+
+    // Parametric sweeps on Exp 15: Rf=30k -> Av=-3; R1=5k -> Av=-6; Vcc/Vee=±6V -> saturation clipping!
+    d15.components.find((c) => c.id === 'rf')!.params.resistance = 30000;
+    const sp15Rf = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...gen15, amplitude: 0, dcOffset: 2.0 });
+    assert(Math.abs(sp15Rf.components.get('u1')!.pinVoltages.out - -6.0) < 0.08, `Exp15 Rf=30k sweep expected -6V, got ${sp15Rf.components.get('u1')!.pinVoltages.out}`);
+
+    d15.components.find((c) => c.id === 'r1')!.params.resistance = 5000;
+    const sp15R1 = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...gen15, amplitude: 0, dcOffset: 1.0 });
+    assert(Math.abs(sp15R1.components.get('u1')!.pinVoltages.out - -6.0) < 0.08, `Exp15 R1=5k sweep expected -6V, got ${sp15R1.components.get('u1')!.pinVoltages.out}`);
+
+    // Supply reduction ±6V with Av=-6, Vin=+2V (ideal -12V -> clips at -5.95V & forbids Virtual Short!)
+    d15.components.find((c) => c.id === 'vp')!.params.voltage = 6;
+    d15.components.find((c) => c.id === 'vn')!.params.voltage = 6;
+    const sp15Clip = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...gen15, amplitude: 0, dcOffset: 2.0 });
+    const vClip = sp15Clip.components.get('u1')!.pinVoltages.out;
+    const oaClip = analyzeOpAmps(d15, sp15Clip)[0];
+    assert(vClip > -6.1 && vClip < -5.7 && !oaClip.virtualShortValid, `Exp15 ±6V saturation clip failed: Vout=${vClip.toFixed(2)}V, vsValid=${oaClip.virtualShortValid}`);
+
+    // 21b. Exp 12 NTC Water-Temp Alarm Exact Hysteresis (ΔV_H=40mV total, ±20mV half-width: 82.2℃ ON / 79.6℃ OFF)
+    const d12 = cloneDoc(byId('exp_12_sensor_cond').circuit);
+    const s12 = new CircuitSolver();
+    const setTemp = (tc: number) => {
+      d12.components.find((c) => c.id === 'ntc1')!.params.temperatureC = tc;
+      let sp = s12.step(d12, 0.005, defaultPsu(), defaultGen());
+      sp = s12.step(d12, 0.005, defaultPsu(), defaultGen());
+      return Math.abs(sp.components.get('led1')!.current) * 1000;
+    };
+    const i75 = setTemp(75);   // OFF
+    const i815 = setTemp(81.5); // Still OFF (V_ntc≈0.540V > 0.530V!)
+    const i825 = setTemp(82.5); // Trips ON (V_ntc≈0.525V < 0.530V!)
+    const i805 = setTemp(80.5); // Hysteresis holds ON (V_ntc≈0.556V < 0.570V!)
+    const i792 = setTemp(79.2); // Releases OFF (V_ntc≈0.577V > 0.570V!)
+    assert(i75 < 0.5 && i815 < 0.5 && i825 > 5 && i805 > 5 && i792 < 0.5,
+      `Exp12 NTC ±20mV hysteresis failed: 75℃=${i75.toFixed(1)}, 81.5℃=${i815.toFixed(1)}, 82.5℃=${i825.toFixed(1)}, 80.5℃=${i805.toFixed(1)}, 79.2℃=${i792.toFixed(1)}mA`);
+
+    // 21c. All 28/28 Dedicated Parametric Theory Engine Coverage & Dynamic Sensitivity
+    assert(ALL_EXPERIMENTS.length === 28, `Expected 28 experiments, got ${ALL_EXPERIMENTS.length}`);
+    let totalTheoryRows = 0;
+    const theoryWarns: string[] = [];
+    for (const exp of ALL_EXPERIMENTS) {
+      const doc = cloneDoc(exp.circuit);
+      const psu = { ...defaultPsu(), ...(exp.recommendedInstruments?.psu ?? {}) };
+      const gen = { ...defaultGen(), ...(exp.recommendedInstruments?.sigGen ?? {}) };
+      const solver = new CircuitSolver();
+      if (exp.prechargeDC) solver.prechargeCapacitorsToDC(doc, psu, gen);
+      let snap = solver.step(doc, 0.002, psu, gen);
+      for (let k = 0; k < 20; k++) snap = solver.step(doc, 0.002, psu, gen);
+      const rows = evaluateDedicatedTheory(exp, doc, snap, psu, gen);
+      assert(rows.length >= 1, `${exp.id} returned 0 dedicated theory rows`);
+      assert(!rows.some((r) => r.metric.includes('主电源工作电位')), `${exp.id} hit fallback theory row!`);
+      for (const r of rows) {
+        assert(Boolean(r.formula && r.substitution && r.theoretical && r.measured && r.errorCause), `${exp.id} missing fields in theory row`);
+        if (r.status === 'warn') theoryWarns.push(`${exp.id}:${r.metric}(th=${r.theoretical},me=${r.measured})`);
+      }
+      totalTheoryRows += rows.length;
+    }
+    assert(theoryWarns.length === 0, `Dedicated theory mismatches on defaults: ${theoryWarns.join(' | ')}`);
+
+    // Dynamic param update sensitivity on Exp 01 theory
+    const d01 = cloneDoc(byId('exp_01_led').circuit);
+    const sp01a = new CircuitSolver().step(d01, 0.002, defaultPsu(), defaultGen());
+    const th01a = evaluateDedicatedTheory(byId('exp_01_led'), d01, sp01a, defaultPsu(), defaultGen())[0].theoretical;
+    d01.components.find((c) => c.id === 'r1')!.params.resistance = 1000;
+    const sp01b = new CircuitSolver().step(d01, 0.002, defaultPsu(), defaultGen());
+    const th01b = evaluateDedicatedTheory(byId('exp_01_led'), d01, sp01b, defaultPsu(), defaultGen())[0].theoretical;
+    assert(th01a !== th01b, `Theory engine did not respond to R1 change (${th01a} === ${th01b})`);
+
+    // 21d. 36 Knowledge Cards Engineering Rigor Check
+    const cardKeys = Object.keys(COMPONENT_KNOWLEDGE);
+    assert(cardKeys.length === 36, `Expected 36 knowledge cards, got ${cardKeys.length}`);
+    const npnText = COMPONENT_KNOWLEDGE.npn.dmmTestSteps.join(' ');
+    assert(!/5\s*[–-]\s*15\s*mV/i.test(npnText), 'NPN knowledge card must NOT use 5-15mV drop heuristic for E/C');
+    assert(npnText.includes('hFE') && npnText.includes('TO-92'), 'NPN knowledge card must specify TO-92 pinout & hFE method');
+    const pnpText = COMPONENT_KNOWLEDGE.pnp.dmmTestSteps.join(' ');
+    assert(!/5\s*[–-]\s*15\s*mV/i.test(pnpText), 'PNP knowledge card must NOT use 5-15mV drop heuristic for E/C');
+    const cmpText = JSON.stringify(COMPONENT_KNOWLEDGE.comparator);
+    assert(cmpText.includes('开集电极') && !cmpText.includes('开漏'), 'LM393 knowledge card must specify Open-Collector (开集电极), not Open-Drain (开漏)');
+
+    results.push(`PASS V3.1 Regression Suite: Exp15(${st15.ch1Vpp!.toFixed(2)}->${st15.ch2Vpp!.toFixed(2)}Vpp @${st15.ch2Freq!.toFixed(1)}Hz, ${st15.phaseDiffDeg!.toFixed(0)}°, clip=${vClip.toFixed(2)}V), Exp12 NTC(82.2/79.6℃), 28/28 Theory(${totalTheoryRows} rows, 0 warn), 36 Cards`);
   }
 
   console.log('\n=== CIRCUIT SOLVER PHYSICS VERIFICATION ===');
