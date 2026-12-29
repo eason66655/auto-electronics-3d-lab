@@ -233,6 +233,8 @@ export interface ExperimentSpec {
   enTitle: string;
   category: string;
   difficulty: '基础' | '进阶' | '汽车专项';
+  /** If true, pre-charges coupling/bypass capacitors to exact MNA DC Q-point on load */
+  prechargeDC?: boolean;
   purpose: string;
   requiredParts: string[];
   schematicAscii: string;
@@ -256,4 +258,30 @@ export interface ExperimentSpec {
     dmmBlack?: WireEndpoint;
     dmmMode?: MultimeterMode;
   };
+}
+
+export interface FormulaCompareRow {
+  metric: string;
+  formula: string;
+  theoretical: string;
+  measured: string;
+  status: 'match' | 'warn' | 'info';
+}
+
+export interface ExperimentGradeItem {
+  label: string;
+  earned: number;
+  max: number;
+  passed: boolean;
+  detail: string;
+}
+
+export interface ExperimentGradeReport {
+  experimentId: string;
+  score: number;
+  maxScore: number;
+  gradeLabel: '优秀' | '良好' | '及格' | '待改进';
+  summary: string;
+  items: ExperimentGradeItem[];
+  weakTopics: string[];
 }

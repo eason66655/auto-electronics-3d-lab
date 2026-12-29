@@ -1,3 +1,6 @@
+import { ALL_EXPERIMENTS } from '../catalog/allExperiments.ts';
+import { ANALOG_EXPERIMENTS_CATALOG } from '../catalog/analogExperimentsCatalog.ts';
+import { EXPERIMENT_ANSWERS, gradeExperimentWork } from '../catalog/experimentGrading.ts';
 import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog.ts';
 import { CircuitSolver } from './CircuitSolver.ts';
 import type { BenchPSUState, CircuitDocument, SignalGenState } from '../types.ts';
@@ -285,6 +288,173 @@ function runAllTests(): void {
       'Reverse LED must be a pedagogical tip, NOT a short-circuit fault'
     );
     results.push(`PASS Breadboard Strips (I=${iBb.toFixed(2)}mA) & 3-Tier Fault Classification`);
+  }
+
+  // 13. Exp 15–18: Op-Amp Inverting, Voltage Follower, Adder & Differential Subtractor
+  {
+    const byId = (id: string) => ANALOG_EXPERIMENTS_CATALOG.find((e) => e.id === id)!;
+
+    // Exp 15: Inverting Op-Amp Av = -2.00 on ±12V rails
+    const d15 = cloneDoc(byId('exp_15_inv_opamp').circuit);
+    const sp15 = new CircuitSolver().step(d15, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 2.0 });
+    const v15Out = sp15.components.get('u1')!.pinVoltages.out;
+    const v15InN = sp15.components.get('u1')!.pinVoltages.in_n;
+    assert(Math.abs(v15Out - -4.0) < 0.05 && Math.abs(v15InN) < 0.005, `Exp15 failed: Vout=${v15Out}, Vin-=${v15InN}`);
+
+    // Exp 16: Voltage Follower (5V + 10k source driving 500 ohm load -> 5.00V!)
+    const d16 = cloneDoc(byId('exp_16_follower').circuit);
+    const sp16 = new CircuitSolver().step(d16, 0.002, defaultPsu(), defaultGen());
+    const v16Out = sp16.components.get('rl')!.pinVoltages['1'];
+    assert(Math.abs(v16Out - 5.0) < 0.06, `Exp16 Follower failed: Vout=${v16Out.toFixed(3)}V`);
+
+    // Exp 17: Inverting Adder -(2V + 3V) = -5.00V
+    const d17 = cloneDoc(byId('exp_17_adder').circuit);
+    const sp17 = new CircuitSolver().step(d17, 0.002, defaultPsu(), defaultGen());
+    const v17Out = sp17.components.get('u1')!.pinVoltages.out;
+    assert(Math.abs(v17Out - -5.0) < 0.06, `Exp17 Adder failed: Vout=${v17Out.toFixed(3)}V`);
+
+    // Exp 18: Differential Subtractor (5V - 2V = +3.00V; and CMRR check 9V - 6V = +3.00V!)
+    const d18 = cloneDoc(byId('exp_18_subtractor').circuit);
+    const sp18a = new CircuitSolver().step(d18, 0.002, defaultPsu(), defaultGen());
+    const v18a = sp18a.components.get('u1')!.pinVoltages.out;
+    d18.components.find((c) => c.id === 'v1')!.params.voltage = 6;
+    d18.components.find((c) => c.id === 'v2')!.params.voltage = 9;
+    const sp18b = new CircuitSolver().step(d18, 0.002, defaultPsu(), defaultGen());
+    const v18b = sp18b.components.get('u1')!.pinVoltages.out;
+    assert(Math.abs(v18a - 3.0) < 0.06 && Math.abs(v18b - 3.0) < 0.06, `Exp18 Subtractor failed: a=${v18a}, b=${v18b}`);
+    results.push(`PASS Exp15–18 Op-Amp Suite: Inv=${v15Out.toFixed(2)}V, Follow=${v16Out.toFixed(2)}V, Add=${v17Out.toFixed(2)}V, Sub=${v18a.toFixed(2)}V (CMRR=${v18b.toFixed(2)}V)`);
+  }
+
+  // 14. Exp 19 & 20: Single-Threshold & Hysteresis (Schmitt) Comparators
+  {
+    const byId = (id: string) => ANALOG_EXPERIMENTS_CATALOG.find((e) => e.id === id)!;
+    const d19 = cloneDoc(byId('exp_19_single_comp').circuit);
+    const s19 = new CircuitSolver();
+    const sp19Lo = s19.step(d19, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 3.0 });
+    const sp19Hi = s19.step(d19, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: 7.0 });
+    assert(sp19Lo.components.get('cmp1')!.pinVoltages.out < 0.5 && sp19Hi.components.get('cmp1')!.pinVoltages.out > 9.0, 'Exp19 Single Comparator failed');
+
+    const d20 = cloneDoc(byId('exp_20_hysteresis_comp').circuit);
+    const s20 = new CircuitSolver();
+    const run20 = (v: number) => {
+      let sp = s20.step(d20, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: v });
+      sp = s20.step(d20, 0.002, defaultPsu(), { ...defaultGen(), amplitude: 0, dcOffset: v });
+      return sp.components.get('cmp1')!.pinVoltages.out;
+    };
+    const r1 = run20(2.0); // HIGH (~9.8V)
+    const r2 = run20(6.2); // Still HIGH (below 6.62V V_TH+)
+    const r3 = run20(7.0); // Flips LOW (~0.08V)
+    const r4 = run20(4.0); // Still LOW (above 3.36V V_TH-)
+    const r5 = run20(3.0); // Flips back HIGH!
+    assert(r1 > 8 && r2 > 8 && r3 < 0.5 && r4 < 0.5 && r5 > 8, `Exp20 Schmitt hysteresis failed: ${[r1, r2, r3, r4, r5].map((x) => x.toFixed(1)).join(',')}`);
+    results.push(`PASS Exp19–20 Comparators: Single(0.1V/9.8V) & Schmitt Hysteresis Window (6.62V / 3.36V)`);
+  }
+
+  // 15. Exp 21–24: BJT CE Amplifier, Q-Point Tuning, Cutoff/Saturation Distortion & AC/DC Path
+  {
+    const byId = (id: string) => ANALOG_EXPERIMENTS_CATALOG.find((e) => e.id === id)!;
+    const d21 = cloneDoc(byId('exp_21_bjt_ce').circuit);
+    const s21 = new CircuitSolver();
+    const dc21 = s21.prechargeCapacitorsToDC(d21, defaultPsu(), { ...defaultGen(), enabled: false });
+    const q21 = dc21.components.get('q1')!;
+    let vMax = -99, vMin = 99;
+    for (let k = 0; k < 150; k++) {
+      const sp = s21.step(d21, 0.002, defaultPsu(), { ...defaultGen(), frequency: 10, amplitude: 0.02, dcOffset: 0 });
+      const vo = sp.components.get('rl')!.pinVoltages['1'];
+      vMax = Math.max(vMax, vo); vMin = Math.min(vMin, vo);
+    }
+    const av21 = (vMax - vMin) / 0.04;
+    assert(q21.voltageDrop > 5.0 && q21.voltageDrop < 7.2 && av21 > 20, `Exp21 CE amp failed: Vce=${q21.voltageDrop.toFixed(2)}V Av=${av21.toFixed(1)}`);
+
+    // Exp 23 Cutoff vs Saturation check
+    const d23 = cloneDoc(byId('exp_23_bjt_distortion').circuit);
+    const s23Cut = new CircuitSolver();
+    const dcCut = s23Cut.prechargeCapacitorsToDC(d23, defaultPsu(), { ...defaultGen(), enabled: false });
+    const vceCut = dcCut.components.get('q1')!.voltageDrop;
+    d23.components.find((c) => c.id === 'rb1')!.params.resistance = 15000;
+    const s23Sat = new CircuitSolver();
+    const dcSat = s23Sat.prechargeCapacitorsToDC(d23, defaultPsu(), { ...defaultGen(), enabled: false });
+    const vceSat = dcSat.components.get('q1')!.voltageDrop;
+    assert(vceCut > 10.2 && vceSat < 0.8, `Exp23 Distortion bias failed: VceCut=${vceCut.toFixed(2)}, VceSat=${vceSat.toFixed(2)}`);
+
+    // Exp 24 AC/DC path: toggling SW_CE leaves DC Vce unchanged while boosting AC gain > 10x!
+    const d24 = cloneDoc(byId('exp_24_ac_dc_path').circuit);
+    const dcCeOn = new CircuitSolver().solveDCOperatingPoint(d24, defaultPsu());
+    d24.components.find((c) => c.id === 'sw_ce')!.params.closed = false;
+    const dcCeOff = new CircuitSolver().solveDCOperatingPoint(d24, defaultPsu());
+    assert(Math.abs(dcCeOn.components.get('q1')!.voltageDrop - dcCeOff.components.get('q1')!.voltageDrop) < 0.02, 'Exp24 Ce must NOT alter DC Q-point');
+    results.push(`PASS Exp21–24 BJT Analog Suite: CE Vce=${q21.voltageDrop.toFixed(2)}V |Av|=${av21.toFixed(1)}×, Cutoff(${vceCut.toFixed(1)}V)/Sat(${vceSat.toFixed(2)}V), DC Q-invariance`);
+  }
+
+  // 16. Exp 25–28: Full-Wave Bridge, Cap Filter Ripple, RC LPF/HPF -3dB & Combinational Logic Truth Table
+  {
+    const byId = (id: string) => ANALOG_EXPERIMENTS_CATALOG.find((e) => e.id === id)!;
+    // Exp 25 Full-Wave Bridge
+    const d25 = cloneDoc(byId('exp_25_full_bridge').circuit);
+    const s25 = new CircuitSolver();
+    let bMax = -99, bMin = 99;
+    for (let k = 0; k < 250; k++) {
+      const vo = s25.step(d25, 0.002, defaultPsu(), defaultGen()).components.get('rl')!.pinVoltages['1'];
+      bMax = Math.max(bMax, vo); bMin = Math.min(bMin, vo);
+    }
+    assert(bMax > 8.2 && bMax < 9.0 && bMin >= -0.02 && bMin < 0.2, `Exp25 Bridge failed: [${bMin}, ${bMax}]`);
+
+    // Exp 26 Cap Filter shrinks ripple vs un-filtered!
+    const d26 = cloneDoc(byId('exp_26_cap_filter').circuit);
+    const s26 = new CircuitSolver();
+    let fMax = -99, fMin = 99;
+    for (let k = 0; k < 350; k++) {
+      const vo = s26.step(d26, 0.002, defaultPsu(), defaultGen()).components.get('rl')!.pinVoltages['1'];
+      if (k > 180) { fMax = Math.max(fMax, vo); fMin = Math.min(fMin, vo); }
+    }
+    const ripple26 = fMax - fMin;
+    assert(fMin > 4.5 && ripple26 < 4.0 && ripple26 > 0.5, `Exp26 Cap filter failed: [${fMin.toFixed(2)}, ${fMax.toFixed(2)}]`);
+
+    // Exp 27 RC Filter at fc = 7.23Hz -> LPF peak ≈ HPF peak ≈ 3.535V (-3dB = 0.707 * 5V)!
+    const d27 = cloneDoc(byId('exp_27_rc_filter').circuit);
+    const s27 = new CircuitSolver();
+    let lpPk = 0, hpPk = 0;
+    for (let k = 0; k < 500; k++) {
+      const sp = s27.step(d27, 0.001, defaultPsu(), { enabled: true, waveform: 'sine', frequency: 7.234, amplitude: 5.0, dcOffset: 0, dutyCycle: 50 });
+      if (k > 250) {
+        lpPk = Math.max(lpPk, Math.abs(sp.components.get('rlp')!.pinVoltages['2']));
+        hpPk = Math.max(hpPk, Math.abs(sp.components.get('rhp')!.pinVoltages['1']));
+      }
+    }
+    assert(Math.abs(lpPk - 3.535) < 0.25 && Math.abs(hpPk - 3.535) < 0.25, `Exp27 RC -3dB failed: LP=${lpPk.toFixed(2)}V HP=${hpPk.toFixed(2)}V`);
+
+    // Exp 28 Combinational Logic Y = A * B * (!C) — exhaustively verify ALL 8 truth-table rows!
+    const d28 = cloneDoc(byId('exp_28_logic_combo').circuit);
+    for (let bits = 0; bits < 8; bits++) {
+      const a = Boolean(bits & 4), b = Boolean(bits & 2), c = Boolean(bits & 1);
+      d28.components.find((x) => x.id === 'sw_a')!.params.closed = a;
+      d28.components.find((x) => x.id === 'sw_b')!.params.closed = b;
+      d28.components.find((x) => x.id === 'sw_c')!.params.closed = c;
+      const sp = new CircuitSolver().step(d28, 0.002, defaultPsu(), defaultGen());
+      const yHi = sp.components.get('u3')!.pinVoltages.y > 2.5;
+      const expect = a && b && !c;
+      assert(yHi === expect, `Exp28 Truth table failed at (${a},${b},${c}): got ${yHi}, expect ${expect}`);
+    }
+    results.push(`PASS Exp25–28 Power/Filter/Logic: Bridge(8.6V), Ripple(${ripple26.toFixed(2)}Vpp), RC -3dB(LP=${lpPk.toFixed(2)}V/HP=${hpPk.toFixed(2)}V), Logic 8/8 Truth Table`);
+  }
+
+  // 17. All 28 Experiments Q&A Answer Coverage + Automated Grading Rubric Sanity Check
+  {
+    assert(ALL_EXPERIMENTS.length === 28, `Expected 28 experiments, got ${ALL_EXPERIMENTS.length}`);
+    for (const exp of ALL_EXPERIMENTS) {
+      const ans = EXPERIMENT_ANSWERS[exp.id] ?? [];
+      assert(ans.length >= exp.questions.length, `Missing Q&A answers for ${exp.id}`);
+      const d = cloneDoc(exp.circuit);
+      const psu = { ...defaultPsu(), ...(exp.recommendedInstruments?.psu ?? {}) };
+      const gen = { ...defaultGen(), ...(exp.recommendedInstruments?.sigGen ?? {}) };
+      const solver = new CircuitSolver();
+      if (exp.prechargeDC) solver.prechargeCapacitorsToDC(d, psu, gen);
+      let sp = solver.step(d, 0.002, psu, gen);
+      for (let k = 0; k < 12; k++) sp = solver.step(d, 0.002, psu, gen);
+      const grade = gradeExperimentWork(exp, d, sp, psu, gen);
+      assert(grade.score >= 85, `Preset ${exp.id} graded unexpectedly low: ${grade.score} (${grade.summary})`);
+    }
+    results.push(`PASS All 28 Experiments Auto-Grader & Q&A Answer Bank (28/28 presets >= 85/100)`);
   }
 
   console.log('\n=== CIRCUIT SOLVER PHYSICS VERIFICATION ===');

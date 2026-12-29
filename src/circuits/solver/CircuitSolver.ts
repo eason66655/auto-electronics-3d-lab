@@ -19,6 +19,29 @@ export const LED_VF: Record<string, number> = {
   blue: 3.05,
 };
 
+/**
+ * Explicit Solver Model Scope & Simplifying Assumptions (V3.0 Academic Transparency).
+ * Displayed to students in the Experiment Manual & Circuit Analysis Inspector.
+ */
+export const SOLVER_MODEL_ASSUMPTIONS: { title: string; detail: string }[] = [
+  {
+    title: '求解内核：修正节点分析 (MNA) + Newton-Raphson + 后向欧拉瞬态法',
+    detail: '严格求解任意拓扑的基尔霍夫电流/电压定律、非线性半导体迭代与 RC/RL 一阶暂态过程；所有节点对参考地均并联 10⁻¹¹ S (100 GΩ) 数值防奇异电导 Gmin。',
+  },
+  {
+    title: '双极型三极管 (NPN/PNP)：室温热电压 Ebers-Moll 行为级伴随模型',
+    detail: '采用室温热电压 V_T = 26mV、正向导通 V_BE ≈ 0.65~0.76V、饱和压降 V_CE(sat) ≈ 0.14~0.18V、固定直流 β；未计入 Early 效应（r_o → ∞）、高频极间结电容（C_π/C_μ）及温度温漂。',
+  },
+  {
+    title: '集成运算放大器 (LM358) 与电压比较器 (LM393)',
+    detail: 'LM358 采用直流开环增益 A_ol = 12,000、输出阻抗 35Ω、单/双电源轨限幅 [V− + 0.05V, V+ − 1.15V] 闭环模型；未建 GBW 压摆率频响滚降。LM393 采用带迟滞的推挽行为级输出（便于直接驱动指示灯，实物开漏芯片需外接上拉电阻）。',
+  },
+  {
+    title: '数字逻辑门 / NE555 / 交流小信号分析适用范围',
+    detail: '逻辑门采用静态 ½VCC 阈值 CMOS 行为模型（未建纳秒级传输延迟）。交流小信号模式在当前静态工作点 Q 处做线性化近似，仅在信号幅值远小于非线性失真范围（未削波）时与时域大信号完全一致。',
+  },
+];
+
 interface DynamicMemory {
   /** Capacitor voltage V(p1) - V(p2) from previous timestep */
   capVoltage: Map<string, number>;
@@ -404,6 +427,127 @@ export class CircuitSolver {
     return partialSnap;
   }
 
+  /**
+   * Solves the exact steady-state DC Operating Point (Q-Point):
+   * - Capacitors treated as open circuit (G = 1e-11 S)
+   * - Inductors treated as DC winding resistance only
+   * - Independent AC sources zeroed; Signal Generator held at DC offset only
+   */
+  public solveDCOperatingPoint(
+    doc: CircuitDocument,
+    psu: BenchPSUState,
+    sigGen: SignalGenState = { enabled: false, waveform: 'sine', frequency: 5, amplitude: 0, dcOffset: 0, dutyCycle: 50 }
+  ): SimulationSnapshot {
+    const net = buildNetlist(doc);
+    const n = Math.max(0, net.nodeCount - 1);
+    const V = new Float64Array(net.nodeCount);
+    const A = new Float64Array(n * n);
+    const bVec = new Float64Array(n);
+    const psuEffectiveV = psu.enabled ? psu.targetVoltage : 0;
+    const dcSigGen: SignalGenState = { ...sigGen, amplitude: 0 };
+
+    let converged = false;
+    for (let iter = 0; iter < 40; iter++) {
+      A.fill(0);
+      bVec.fill(0);
+      for (let i = 0; i < n; i++) A[i * n + i] += 1e-11;
+      for (const comp of doc.components) {
+        const pins = net.compPinNodes.get(comp.id);
+        if (!pins) continue;
+        this.stampComponent(comp, pins, V, A, bVec, n, 1.0, psu, psuEffectiveV, dcSigGen, iter, true);
+      }
+      for (const wire of doc.wires) {
+        if (!wire.hiddenFault || wire.hiddenFault === 'none') continue;
+        const nA = net.endpointToNode.get(endpointKey(wire.from));
+        const nB = net.endpointToNode.get(endpointKey(wire.to));
+        if (nA === undefined || nB === undefined || nA === nB) continue;
+        this.stampG(A, n, nA, nB, wire.hiddenFault === 'open' ? 1e-9 : 1 / Math.max(0.5, Number(wire.faultResistanceOhm ?? 45)));
+      }
+      const sol = solveLinearSystem(A, bVec, n);
+      if (!sol) break;
+      let maxDelta = 0;
+      for (let i = 0; i < n; i++) {
+        const rawDelta = sol[i] - V[i + 1];
+        V[i + 1] += Math.max(-2.5, Math.min(2.5, rawDelta));
+        maxDelta = Math.max(maxDelta, Math.abs(rawDelta));
+      }
+      if (maxDelta < 1e-5) {
+        converged = true;
+        break;
+      }
+    }
+    for (let i = 0; i < V.length; i++) if (!Number.isFinite(V[i])) V[i] = 0;
+    V[0] = 0;
+
+    // Build DC snapshot without mutating live transient memory
+    const savedCap = new Map(this.mem.capVoltage);
+    const savedInd = new Map(this.mem.indCurrent);
+    const compStates = new Map<string, ComponentRuntimeState>();
+    for (const comp of doc.components) {
+      const pins = net.compPinNodes.get(comp.id);
+      if (!pins) continue;
+      if (comp.type === 'capacitor' || comp.type === 'electrolytic_cap') {
+        const k1 = comp.type === 'capacitor' ? '1' : 'pos';
+        const k2 = comp.type === 'capacitor' ? '2' : 'neg';
+        this.mem.capVoltage.set(comp.id, (V[pins[k1]] ?? 0) - (V[pins[k2]] ?? 0));
+      }
+      const rt = this.updateAndMeasureComponent(comp, pins, V, 1.0, psu, psuEffectiveV, dcSigGen);
+      if (comp.type === 'capacitor' || comp.type === 'electrolytic_cap') {
+        rt.current = 0;
+        for (const k of Object.keys(rt.pinCurrents)) rt.pinCurrents[k] = 0;
+        rt.statusText = `直流开路 · Vc=${(rt.capVoltage ?? 0).toFixed(2)}V`;
+      }
+      compStates.set(comp.id, rt);
+    }
+    this.mem.capVoltage.clear();
+    savedCap.forEach((v, k) => this.mem.capVoltage.set(k, v));
+    this.mem.indCurrent.clear();
+    savedInd.forEach((v, k) => this.mem.indCurrent.set(k, v));
+
+    const wireStates = this.computeWireStates(doc, net, V, compStates);
+    const nodeVoltages = new Map<number, number>();
+    for (let i = 0; i < net.nodeCount; i++) nodeVoltages.set(i, V[i]);
+
+    const snap: SimulationSnapshot = {
+      time: this.simTime,
+      converged,
+      nodeVoltages,
+      endpointToNode: net.endpointToNode,
+      components: compStates,
+      wires: wireStates,
+      diagnostics: [],
+      psuActualVoltage: psuEffectiveV,
+      psuActualCurrent: 0,
+      psuInCC: false,
+    };
+    snap.diagnostics = analyzeCircuitDiagnostics(doc, net, snap, psu);
+    return snap;
+  }
+
+  /** Pre-charges coupling/bypass capacitors to their exact MNA DC operating point (for AC amplifier labs) */
+  public prechargeCapacitorsToDC(
+    doc: CircuitDocument,
+    psu: BenchPSUState,
+    sigGen?: SignalGenState
+  ): SimulationSnapshot {
+    const dcSnap = this.solveDCOperatingPoint(doc, psu, sigGen);
+    for (const comp of doc.components) {
+      if (comp.type === 'capacitor' || comp.type === 'electrolytic_cap') {
+        const rt = dcSnap.components.get(comp.id);
+        if (rt && Number.isFinite(rt.capVoltage)) {
+          this.mem.capVoltage.set(comp.id, rt.capVoltage!);
+        }
+      }
+    }
+    const maxNode = dcSnap.nodeVoltages.size;
+    const warm = new Float64Array(maxNode);
+    dcSnap.nodeVoltages.forEach((v, idx) => {
+      if (idx < maxNode) warm[idx] = v;
+    });
+    this.mem.prevNodeV = warm;
+    return dcSnap;
+  }
+
   private stampComponent(
     comp: PlacedComponent,
     pins: Record<string, number>,
@@ -415,7 +559,8 @@ export class CircuitSolver {
     psu: BenchPSUState,
     psuEffectiveV: number,
     sigGen: SignalGenState,
-    nrIter: number
+    nrIter: number,
+    dcOnly = false
   ): void {
     const p = comp.params;
     const t = this.simTime;
@@ -493,6 +638,11 @@ export class CircuitSolver {
       case 'electrolytic_cap': {
         const n1 = comp.type === 'capacitor' ? pins['1'] : pins.pos;
         const n2 = comp.type === 'capacitor' ? pins['2'] : pins.neg;
+        if (dcOnly) {
+          // Exact DC open circuit
+          this.stampG(A, n, n1, n2, 1e-11);
+          return;
+        }
         const cF = Math.max(1e-9, Number(p.capacitanceUf ?? 10) * 1e-6);
         const vPrev = this.mem.capVoltage.get(comp.id) ?? 0;
         // Backward-Euler companion model: G = C/dt in parallel with I_eq = G * V_prev
@@ -505,6 +655,10 @@ export class CircuitSolver {
       case 'inductor': {
         const lH = Math.max(1e-6, Number(p.inductanceMh ?? 100) * 1e-3);
         const rs = Math.max(0.1, Number(p.seriesResistance ?? 2));
+        if (dcOnly) {
+          this.stampG(A, n, pins['1'], pins['2'], 1 / rs);
+          return;
+        }
         const iPrev = this.mem.indCurrent.get(comp.id) ?? 0;
         const rL = lH / dt;
         const rTot = rs + rL;
@@ -539,7 +693,7 @@ export class CircuitSolver {
       }
 
       case 'ac_source': {
-        const amp = Number(p.amplitude ?? 8);
+        const amp = dcOnly ? 0 : Number(p.amplitude ?? 8);
         const freq = Number(p.frequency ?? 5);
         const vInst = amp * Math.sin(2 * Math.PI * freq * t);
         this.stampThevenin(A, bVec, n, pins.pos, pins.neg, vInst, 0.08);
@@ -547,7 +701,7 @@ export class CircuitSolver {
       }
 
       case 'sig_gen': {
-        const vInst = evalSignalGenVoltage(sigGen, t);
+        const vInst = dcOnly ? (sigGen.enabled ? sigGen.dcOffset : 0) : evalSignalGenVoltage(sigGen, t);
         if (!sigGen.enabled) {
           this.stampG(A, n, pins.out, pins.gnd, 1 / 50);
         } else {
@@ -668,8 +822,8 @@ export class CircuitSolver {
         const beta = Math.max(10, Number(p.beta ?? 120));
         const vbe = V[pins.b] - V[pins.e];
         const vbc = V[pins.b] - V[pins.c];
-        const dBE = evalDiodeCompanion(vbe, 0.68, 25.0, 0.045);
-        const dBC = evalDiodeCompanion(vbc, 0.58, 8.0, 0.045);
+        const dBE = evalDiodeCompanion(vbe, 0.79, 15.0, 0.026);
+        const dBC = evalDiodeCompanion(vbc, 0.66, 8.0, 0.026);
 
         // Stamp BE & BC diodes
         this.stampG(A, n, pins.b, pins.e, dBE.g);
@@ -696,8 +850,8 @@ export class CircuitSolver {
         const beta = Math.max(10, Number(p.beta ?? 120));
         const veb = V[pins.e] - V[pins.b];
         const vcb = V[pins.c] - V[pins.b];
-        const dEB = evalDiodeCompanion(veb, 0.68, 25.0, 0.045);
-        const dCB = evalDiodeCompanion(vcb, 0.58, 8.0, 0.045);
+        const dEB = evalDiodeCompanion(veb, 0.79, 15.0, 0.026);
+        const dCB = evalDiodeCompanion(vcb, 0.66, 8.0, 0.026);
 
         this.stampG(A, n, pins.e, pins.b, dEB.g);
         this.stampI(bVec, pins.e, pins.b, dEB.ieq);
@@ -1292,8 +1446,8 @@ export class CircuitSolver {
         const vbe = pinVoltages.b - pinVoltages.e;
         const vbc = pinVoltages.b - pinVoltages.c;
         const vce = pinVoltages.c - pinVoltages.e;
-        const ibe = evalDiodeCompanion(vbe, 0.68, 25.0, 0.045).id;
-        const ibc = evalDiodeCompanion(vbc, 0.58, 8.0, 0.045).id;
+        const ibe = evalDiodeCompanion(vbe, 0.79, 15.0, 0.026).id;
+        const ibc = evalDiodeCompanion(vbc, 0.66, 8.0, 0.026).id;
         const ib = ibe + ibc;
         const ic = beta * ibe - (1 + 0.96 * beta) * ibc;
         pinCurrents.b = ib;
@@ -1312,8 +1466,8 @@ export class CircuitSolver {
         const veb = pinVoltages.e - pinVoltages.b;
         const vcb = pinVoltages.c - pinVoltages.b;
         const vec = pinVoltages.e - pinVoltages.c;
-        const ieb = evalDiodeCompanion(veb, 0.68, 25.0, 0.045).id;
-        const icb = evalDiodeCompanion(vcb, 0.58, 8.0, 0.045).id;
+        const ieb = evalDiodeCompanion(veb, 0.79, 15.0, 0.026).id;
+        const icb = evalDiodeCompanion(vcb, 0.66, 8.0, 0.026).id;
         const ib = -(ieb + icb);
         const ic = -(beta * ieb - (1 + 0.96 * beta) * icb);
         pinCurrents.b = ib;

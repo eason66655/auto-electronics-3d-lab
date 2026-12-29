@@ -10,13 +10,18 @@ import {
   COMPONENT_LIST,
   WIRE_COLORS,
 } from '../catalog/componentCatalog';
-import { EXPERIMENTS_CATALOG } from '../catalog/experimentsCatalog';
+import { ALL_EXPERIMENTS } from '../catalog/allExperiments';
+import {
+  evaluateFormulaComparison,
+  EXPERIMENT_ANSWERS,
+  gradeExperimentWork,
+} from '../catalog/experimentGrading';
 import {
   CircuitLabEngine,
   type ProbeTargetSlot,
   type RepairActionKind,
 } from '../scene/CircuitLabEngine';
-import { CircuitSolver } from '../solver/CircuitSolver';
+import { CircuitSolver, SOLVER_MODEL_ASSUMPTIONS } from '../solver/CircuitSolver';
 import { buildNetlist, endpointKey } from '../solver/NetlistBuilder';
 import type {
   BenchPSUState,
@@ -79,7 +84,8 @@ export class CircuitLabController {
   private voltageHeatmap = false;
   private labelsOn = true;
   private lastSnap: SimulationSnapshot | null = null;
-  private activeExperiment: ExperimentSpec = EXPERIMENTS_CATALOG[0];
+  private activeExperiment: ExperimentSpec = ALL_EXPERIMENTS[0];
+  private activeExpCategoryFilter = 'all';
   private activeChallenge: LabChallenge | null = null;
   private challengeSolved = false;
   private challengeAlreadyCelebrated = false;
@@ -215,7 +221,7 @@ export class CircuitLabController {
     this.bindUiEvents();
 
     // Start on Experiment 01 with unobstructed 3D workbench (1-click tools top-right)!
-    this.loadExperiment(EXPERIMENTS_CATALOG[0], true);
+    this.loadExperiment(ALL_EXPERIMENTS[0], true);
     this.setOpenTool(null);
     if (window.matchMedia('(max-width: 860px)').matches) {
       this.rootEl.querySelector('#cl-panel-left')?.classList.add('collapsed');
@@ -272,7 +278,7 @@ export class CircuitLabController {
       <aside class="panel cl-drawer-left" id="cl-panel-left">
         <div class="cl-tab-bar" id="cl-left-tabs">
           <button class="cl-tab active" data-left-tab="library">元件库</button>
-          <button class="cl-tab" data-left-tab="experiments">14实训</button>
+          <button class="cl-tab" data-left-tab="experiments">28实训</button>
           <button class="cl-tab" data-left-tab="challenges">12闯关</button>
           <button class="panel-collapse-btn" id="cl-collapse-left" title="收起/展开元件抽屉">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 18l-6-6 6-6"/></svg>
@@ -295,6 +301,13 @@ export class CircuitLabController {
         </div>
 
         <div class="cl-tab-pane" data-left-pane="experiments">
+          <div class="quick-filter-row" id="cl-exp-filters">
+            <button class="chip-btn active" data-exp-cat="all">全部28</button>
+            <button class="chip-btn" data-exp-cat="基础">基础直流</button>
+            <button class="chip-btn" data-exp-cat="模拟电子技术">模电15-24</button>
+            <button class="chip-btn" data-exp-cat="整流">整流/数字</button>
+            <button class="chip-btn" data-exp-cat="汽车电子专项">汽车专项</button>
+          </div>
           <div class="cl-scroll-list" id="cl-exp-list"></div>
         </div>
 
@@ -443,7 +456,14 @@ export class CircuitLabController {
           </div>
           <div class="inst-slider-row">
             <span>幅值 <strong id="cl-gen-a-label">5.0 V</strong></span>
-            <input type="range" id="cl-gen-a" min="0.5" max="12" step="0.5" value="5" />
+            <input type="range" id="cl-gen-a" min="0.01" max="12" step="0.01" value="5" />
+          </div>
+          <div class="mini-seg cl-full-seg" id="cl-gen-amp-presets">
+            <button class="seg-btn" data-gen-amp="0.02">20mV</button>
+            <button class="seg-btn" data-gen-amp="0.08">80mV</button>
+            <button class="seg-btn" data-gen-amp="1">1V</button>
+            <button class="seg-btn" data-gen-amp="2">2V</button>
+            <button class="seg-btn" data-gen-amp="5">5V</button>
           </div>
           <div class="inst-slider-row">
             <span>偏置 <strong id="cl-gen-o-label">0.0 V</strong></span>
@@ -595,7 +615,15 @@ export class CircuitLabController {
 
   private renderExperimentList(): void {
     this.expListEl.innerHTML = '';
-    for (const exp of EXPERIMENTS_CATALOG) {
+    const f = this.activeExpCategoryFilter;
+    const list = ALL_EXPERIMENTS.filter((exp) => {
+      if (f === 'all') return true;
+      if (f === '基础') return exp.index <= 10;
+      if (f === '模拟电子技术') return exp.category === '模拟电子技术';
+      if (f === '整流') return exp.category === '电源与整流滤波' || exp.category === '数字电子技术';
+      return exp.category === f;
+    });
+    for (const exp of list) {
       const item = document.createElement('div');
       item.className = `exp-card ${!this.activeChallenge && exp.id === this.activeExperiment.id ? 'active' : ''}`;
       item.innerHTML = `
@@ -605,9 +633,9 @@ export class CircuitLabController {
           <span class="exp-diff diff-${exp.difficulty}">${exp.difficulty}</span>
         </div>
         <div class="exp-btns">
-          <button class="seg-btn active" data-load-exp="${exp.id}">加载电路</button>
-          <button class="seg-btn" data-practice-exp="${exp.id}" title="保留全部器件但拆空导线，自己动手练习接线">去线实操</button>
-          <button class="seg-btn" data-blank-exp="${exp.id}">空白搭建</button>
+          <button class="seg-btn active" data-load-exp="${exp.id}">完整演示</button>
+          <button class="seg-btn" data-practice-exp="${exp.id}" title="保留全部器件但拆空导线，自己动手练习接线">去线接线</button>
+          <button class="seg-btn" data-blank-exp="${exp.id}" title="清空工作台，对照步骤从零搭建电路">空白搭建</button>
         </div>
       `;
       item.querySelector(`[data-load-exp="${exp.id}"]`)!.addEventListener('click', () => {
@@ -1035,6 +1063,9 @@ export class CircuitLabController {
         this.scopeCfg.ch2VPerDiv = rec.scopeCh2VDiv;
         (this.rootEl.querySelector('#cl-scope-v2') as HTMLSelectElement).value = String(rec.scopeCh2VDiv);
       }
+      if (exp.prechargeDC) {
+        this.solver.prechargeCapacitorsToDC(this.engine.getDocument(), this.psu, this.sigGen);
+      }
       this.syncProbesTo3D();
 
       // Auto-open ONLY the most helpful single instrument so 90% of the bench stays wide open!
@@ -1058,21 +1089,122 @@ export class CircuitLabController {
   }
 
   private renderExperimentManual(exp: ExperimentSpec): void {
+    const answers = EXPERIMENT_ANSWERS[exp.id] ?? [];
+    const qaHtml = exp.questions
+      .map((q, idx) => {
+        const ans = answers[idx] ?? '结合电路基本定律（KCL/KVL/欧姆定律或运放虚短虚断）与实时示波器/万用表数据进行分析验证。';
+        return `
+          <li class="qa-item">
+            <div class="qa-q">${q}</div>
+            <details class="qa-ans-details">
+              <summary>查看参考解析</summary>
+              <p class="qa-a">${ans}</p>
+            </details>
+          </li>`;
+      })
+      .join('');
+
+    const modelNotesHtml = SOLVER_MODEL_ASSUMPTIONS.map(
+      (m) => `<li><strong>${m.title}：</strong>${m.detail}</li>`
+    ).join('');
+
     this.manualBodyEl.innerHTML = `
       <div class="manual-wrap">
         <div class="manual-head">
           <span class="cat-badge">${exp.category} · ${exp.difficulty}</span>
           <h3>实验 ${String(exp.index).padStart(2, '0')}：${exp.title}</h3>
+          <div class="manual-quick-actions">
+            <button class="seg-btn active" id="cl-man-load">完整演示</button>
+            <button class="seg-btn" id="cl-man-practice">去线接线</button>
+            <button class="seg-btn" id="cl-man-blank">空白搭建</button>
+            <button class="action-btn primary" id="cl-man-grade">🎯 自动评分</button>
+          </div>
         </div>
+
+        <div id="cl-grade-box" class="grade-box hidden"></div>
+
+        <div class="info-block">
+          <h4>📊 理论公式 vs 实时仿真对照</h4>
+          <div id="cl-formula-compare" class="formula-compare-box">等待实时 MNA 求解数据...</div>
+        </div>
+
         <div class="info-block"><h4>实验目的</h4><p class="body-text">${exp.purpose}</p></div>
         <div class="info-block"><h4>所需元器件</h4><div class="tag-cloud">${exp.requiredParts.map((p) => `<span class="part-pill">${p}</span>`).join('')}</div></div>
         <div class="info-block"><h4>电路连接图</h4><pre class="schematic-box">${exp.schematicAscii.trim()}</pre></div>
-        <div class="info-block"><h4>接线步骤</h4><ol class="tip-list">${exp.steps.map((s) => `<li>${s}</li>`).join('')}</ol></div>
+        <div class="info-block">
+          <h4>分步骤接线清单（可勾选进度）</h4>
+          <ul class="step-check-list">
+            ${exp.steps.map((s, i) => `<li><label><input type="checkbox" /> <span><b>步骤${i + 1}：</b>${s}</span></label></li>`).join('')}
+          </ul>
+        </div>
         <div class="info-block"><h4>工作原理</h4><p class="body-text">${exp.principle}</p></div>
-        <div class="info-block"><h4>仿真操作与结果</h4><p class="body-text">${exp.operationGuide}</p><p class="lead-text" style="margin-top:6px">${exp.expectedResult}</p></div>
-        <div class="info-block"><h4>思考题</h4><ol class="tip-list">${exp.questions.map((q) => `<li>${q}</li>`).join('')}</ol></div>
+        <div class="info-block"><h4>仿真操作与预期结果</h4><p class="body-text">${exp.operationGuide}</p><p class="lead-text" style="margin-top:6px">${exp.expectedResult}</p></div>
+        <div class="info-block"><h4>思考题与答案解析</h4><ol class="qa-list">${qaHtml}</ol></div>
+        <details class="info-block solver-scope-details">
+          <summary>⚙️ 仿真引擎模型适用范围与简化假设说明</summary>
+          <ul class="tip-list" style="margin-top:6px">${modelNotesHtml}</ul>
+        </details>
       </div>
     `;
+
+    this.manualBodyEl.querySelector('#cl-man-load')?.addEventListener('click', () => this.loadExperiment(exp, true));
+    this.manualBodyEl.querySelector('#cl-man-practice')?.addEventListener('click', () => this.loadExperimentPractice(exp));
+    this.manualBodyEl.querySelector('#cl-man-blank')?.addEventListener('click', () => this.loadExperiment(exp, false));
+    this.manualBodyEl.querySelector('#cl-man-grade')?.addEventListener('click', () => this.runExperimentAutoGrade());
+    this.refreshManualFormulaTable(this.lastSnap);
+  }
+
+  private refreshManualFormulaTable(snap: SimulationSnapshot | null): void {
+    const box = this.manualBodyEl.querySelector<HTMLElement>('#cl-formula-compare');
+    if (!box || !snap) return;
+    const rows = evaluateFormulaComparison(this.activeExperiment, this.engine.getDocument(), snap, this.psu, this.sigGen);
+    if (rows.length === 0) return;
+    box.innerHTML = rows
+      .map(
+        (r) => `
+        <div class="fc-row fc-${r.status}">
+          <div class="fc-head"><strong>${r.metric}</strong><code>${r.formula}</code></div>
+          <div class="fc-vals">
+            <span>理论：<b>${r.theoretical}</b></span>
+            <span>实测：<b>${r.measured}</b></span>
+          </div>
+        </div>`
+      )
+      .join('');
+  }
+
+  private runExperimentAutoGrade(): void {
+    const report = gradeExperimentWork(
+      this.activeExperiment,
+      this.engine.getDocument(),
+      this.lastSnap,
+      this.psu,
+      this.sigGen
+    );
+    const box = this.manualBodyEl.querySelector<HTMLElement>('#cl-grade-box');
+    if (!box) return;
+    box.classList.remove('hidden');
+    const cls = report.score >= 90 ? 'pass' : report.score >= 60 ? 'mid' : 'fail';
+    box.innerHTML = `
+      <div class="grade-top ${cls}">
+        <strong>自动评分：${report.score} / ${report.maxScore} 分（${report.gradeLabel}）</strong>
+      </div>
+      <p class="grade-sum">${report.summary}</p>
+      <div class="grade-items">
+        ${report.items
+          .map(
+            (it) => `
+            <div class="grade-row ${it.passed ? 'ok' : 'bad'}">
+              <span>${it.passed ? '✅' : '⚠️'} ${it.label}</span>
+              <b>${it.earned}/${it.max}</b>
+              <small>${it.detail}</small>
+            </div>`
+          )
+          .join('')}
+      </div>
+    `;
+    if (report.score >= 60) this.audio.playSuccessChime();
+    else this.audio.playSwitchClick(false);
   }
 
   /**
@@ -1374,6 +1506,9 @@ export class CircuitLabController {
       this.refreshInstrumentReadouts(snap);
       this.refreshQuickBarMetric(snap);
       this.renderDiagnostics(snap);
+      if (this.openTool === 'manual') {
+        this.refreshManualFormulaTable(snap);
+      }
 
       // Evaluate active interactive challenge live!
       if (this.activeChallenge && !this.challengeSolved) {
@@ -1618,7 +1753,10 @@ export class CircuitLabController {
     (this.rootEl.querySelector('#cl-gen-o') as HTMLInputElement).value = String(this.sigGen.dcOffset);
     (this.rootEl.querySelector('#cl-gen-d') as HTMLInputElement).value = String(this.sigGen.dutyCycle);
     this.rootEl.querySelector('#cl-gen-f-label')!.textContent = `${this.sigGen.frequency.toFixed(1)} Hz`;
-    this.rootEl.querySelector('#cl-gen-a-label')!.textContent = `${this.sigGen.amplitude.toFixed(1)} V`;
+    this.rootEl.querySelector('#cl-gen-a-label')!.textContent =
+      this.sigGen.amplitude < 0.5
+        ? `${Math.round(this.sigGen.amplitude * 1000)} mV`
+        : `${this.sigGen.amplitude.toFixed(2)} V`;
     this.rootEl.querySelector('#cl-gen-o-label')!.textContent = `${this.sigGen.dcOffset.toFixed(1)} V`;
     this.rootEl.querySelector('#cl-gen-d-label')!.textContent = `${this.sigGen.dutyCycle}%`;
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-wave]').forEach((b) => {
@@ -1725,6 +1863,23 @@ export class CircuitLabController {
       this.audio.playWireSnap();
     });
 
+    // Experiment category filters
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-exp-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.activeExpCategoryFilter = btn.dataset.expCat ?? 'all';
+        this.rootEl.querySelectorAll('[data-exp-cat]').forEach((b) => b.classList.toggle('active', b === btn));
+        this.renderExperimentList();
+      });
+    });
+
+    // Signal generator quick amplitude presets (supports 20mV small-signal BJT labs!)
+    this.rootEl.querySelectorAll<HTMLButtonElement>('[data-gen-amp]').forEach((b) => {
+      b.addEventListener('click', () => {
+        this.sigGen.amplitude = Number(b.dataset.genAmp);
+        this.syncSigGenInputs();
+      });
+    });
+
     // Challenge Category Filter Chips
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-ch-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1803,6 +1958,9 @@ export class CircuitLabController {
     });
     this.rootEl.querySelector('#cl-btn-reset-sim')!.addEventListener('click', () => {
       this.solver.reset();
+      if (this.activeExperiment.prechargeDC) {
+        this.solver.prechargeCapacitorsToDC(this.engine.getDocument(), this.psu, this.sigGen);
+      }
       this.scope.clear();
     });
     this.rootEl.querySelector('#cl-btn-undo')!.addEventListener('click', () => {
