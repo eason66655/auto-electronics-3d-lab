@@ -22,7 +22,7 @@
           </div>
           <div class="brand-text">
             <h1>AutoLab 3D</h1>
-            <span class="brand-sub">V3.1</span>
+            <span class="brand-sub">V3.2</span>
           </div>
         </div>
 
@@ -50,6 +50,11 @@
         </nav>
 
         <div class="header-actions">
+          <div class="hdr-layout-seg" id="hdr-layout-seg" title="切换工作区布局（教学 / 工程 / 沉浸）">
+            <button type="button" data-ws-layout="teaching">教学</button>
+            <button type="button" class="active" data-ws-layout="engineering">工程</button>
+            <button type="button" data-ws-layout="immersive">沉浸</button>
+          </div>
           <span class="hdr-sim-badge" id="hdr-sim-status" title="实时仿真运行状态"><i class="hdr-sim-dot"></i><span id="hdr-sim-text">仿真运行</span></span>
           <button class="hdr-btn career-pill-btn" id="btn-open-career" title="汽修工坊派单大厅与诊断装备">
             <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><polyline points="9 14 11 16 15 12"/></svg>
@@ -81,6 +86,9 @@
           </button>
           <button class="hdr-btn" id="btn-theme-toggle" title="切换深色 / 浅色工程主题" aria-label="切换主题">
             <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+          </button>
+          <button class="hdr-btn" id="btn-open-shortcuts" title="快捷键与操作说明 (?)" aria-label="快捷键">
+            <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/></svg>
           </button>
           <button class="hdr-btn" id="btn-open-settings" title="工作区、渲染画质与教学模式设置" aria-label="设置">
             <svg class="ui-ico" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>

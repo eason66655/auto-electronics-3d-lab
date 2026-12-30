@@ -5,6 +5,7 @@ import {
   type RenderQuality,
   type StudioBackground,
   type ThemeMode,
+  type WorkspaceLayout,
 } from './WorkspaceSettings';
 
 /**
@@ -77,11 +78,25 @@ export class SettingsModal {
           </div>
 
           <div class="ind-set-group">
+            <div class="ind-set-label">工作区预设布局</div>
+            <div class="ind-seg-group" data-set-key="workspaceLayout">
+              <button type="button" class="ind-seg ${p.workspaceLayout === 'teaching' ? 'active' : ''}" data-val="teaching">教学布局</button>
+              <button type="button" class="ind-seg ${p.workspaceLayout === 'engineering' ? 'active' : ''}" data-val="engineering">工程布局</button>
+              <button type="button" class="ind-seg ${p.workspaceLayout === 'immersive' ? 'active' : ''}" data-val="immersive">沉浸布局</button>
+            </div>
+          </div>
+
+          <div class="ind-set-group">
             <div class="ind-set-label">界面操作层级</div>
             <div class="ind-seg-group" data-set-key="experienceLevel">
               <button type="button" class="ind-seg ${p.experienceLevel === 'beginner' ? 'active' : ''}" data-val="beginner">新手模式（含教学指引）</button>
               <button type="button" class="ind-seg ${p.experienceLevel === 'pro' ? 'active' : ''}" data-val="pro">专业模式（极简大视窗）</button>
             </div>
+          </div>
+
+          <div class="ind-set-group">
+            <div class="ind-set-label">工程网格透明度（${Math.round(p.gridOpacity * 100)}%）</div>
+            <input type="range" id="set-grid-opacity" min="10" max="100" step="5" value="${Math.round(p.gridOpacity * 100)}" />
           </div>
 
           <div class="ind-set-toggles">
@@ -92,6 +107,10 @@ export class SettingsModal {
             <label class="ind-toggle-row">
               <span>平滑镜头过渡动画</span>
               <input type="checkbox" id="set-smooth-cam" ${p.smoothCamera ? 'checked' : ''} />
+            </label>
+            <label class="ind-toggle-row">
+              <span>减少界面动态效果（无障碍 / 节能）</span>
+              <input type="checkbox" id="set-reduced-motion" ${p.reducedMotion ? 'checked' : ''} />
             </label>
             <label class="ind-toggle-row">
               <span>底部显示实时性能监控（FPS / 帧耗时）</span>
@@ -115,7 +134,10 @@ export class SettingsModal {
           if (key === 'theme') workspaceSettings.update({ theme: val as ThemeMode });
           else if (key === 'studioBg') workspaceSettings.update({ studioBg: val as StudioBackground });
           else if (key === 'quality') workspaceSettings.update({ quality: val as RenderQuality });
-          else if (key === 'experienceLevel') workspaceSettings.update({ experienceLevel: val as ExperienceLevel });
+          else if (key === 'workspaceLayout') {
+            workspaceSettings.update({ workspaceLayout: val as WorkspaceLayout });
+            requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+          } else if (key === 'experienceLevel') workspaceSettings.update({ experienceLevel: val as ExperienceLevel });
           this.render();
         });
       });
@@ -126,6 +148,15 @@ export class SettingsModal {
     });
     this.backdrop.querySelector<HTMLInputElement>('#set-smooth-cam')?.addEventListener('change', (e) => {
       workspaceSettings.update({ smoothCamera: (e.target as HTMLInputElement).checked });
+    });
+    this.backdrop.querySelector<HTMLInputElement>('#set-grid-opacity')?.addEventListener('input', (e) => {
+      const pct = Number((e.target as HTMLInputElement).value);
+      workspaceSettings.update({ gridOpacity: Math.max(0.1, Math.min(1, pct / 100)) });
+      const lbl = (e.target as HTMLElement).previousElementSibling;
+      if (lbl) lbl.textContent = `工程网格透明度（${pct}%）`;
+    });
+    this.backdrop.querySelector<HTMLInputElement>('#set-reduced-motion')?.addEventListener('change', (e) => {
+      workspaceSettings.update({ reducedMotion: (e.target as HTMLInputElement).checked });
     });
     this.backdrop.querySelector<HTMLInputElement>('#set-show-perf')?.addEventListener('change', (e) => {
       workspaceSettings.update({ showPerf: (e.target as HTMLInputElement).checked });

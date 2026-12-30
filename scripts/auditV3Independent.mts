@@ -407,7 +407,7 @@ async function runAudit(): Promise<void> {
     const absAssetRefs = html.match(/(?:src|href)=["']\/assets\//g) ?? [];
     const relAssetRefs = [...html.matchAll(/(?:src|href)=["'](\.\/assets\/[^"']+)["']/g)].map((m) => m[1]);
     const missingFiles = relAssetRefs.filter((rel) => !fs.existsSync(path.resolve('dist', rel.replace(/^\.\//, ''))));
-    record('Deploy:GitHubPagesRelativeAssets', absAssetRefs.length === 0 && relAssetRefs.length >= 2 && missingFiles.length === 0 && html.includes('V3.1'), `absRefs=${absAssetRefs.length}, relRefs=${relAssetRefs.length}, missing=${missingFiles.length}`);
+    record('Deploy:GitHubPagesRelativeAssets', absAssetRefs.length === 0 && relAssetRefs.length >= 2 && missingFiles.length === 0 && html.includes('V3.2'), `absRefs=${absAssetRefs.length}, relRefs=${relAssetRefs.length}, missing=${missingFiles.length}`);
   }
 
   console.log('\n================ ROUND-2 INDEPENDENT AUDIT REPORT ================');

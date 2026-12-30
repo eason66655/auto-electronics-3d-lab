@@ -2,13 +2,17 @@ export type ThemeMode = 'dark' | 'light';
 export type StudioBackground = 'dark' | 'light' | 'grid';
 export type RenderQuality = 'performance' | 'balanced' | 'high';
 export type ExperienceLevel = 'beginner' | 'pro';
+export type WorkspaceLayout = 'teaching' | 'engineering' | 'immersive';
 
 export interface WorkspacePreferences {
   theme: ThemeMode;
   studioBg: StudioBackground;
   quality: RenderQuality;
   smoothCamera: boolean;
+  reducedMotion: boolean;
+  gridOpacity: number;
   experienceLevel: ExperienceLevel;
+  workspaceLayout: WorkspaceLayout;
   guidedMode: boolean;
   showPerf: boolean;
   leftWidth: number;
@@ -19,20 +23,23 @@ export interface WorkspacePreferences {
   recent: string[];
 }
 
-const STORAGE_KEY = 'autolab_v31_workspace_prefs';
+const STORAGE_KEY = 'autolab_v32_workspace_prefs';
 
 const DEFAULTS: WorkspacePreferences = {
   theme: 'dark',
   studioBg: 'dark',
   quality: 'balanced',
   smoothCamera: true,
+  reducedMotion: false,
+  gridOpacity: 0.55,
   experienceLevel: 'beginner',
+  workspaceLayout: 'engineering',
   guidedMode: false,
   showPerf: false,
-  leftWidth: 256,
-  rightWidth: 316,
+  leftWidth: 244,
+  rightWidth: 280,
   leftCollapsed: false,
-  rightCollapsed: false,
+  rightCollapsed: true,
   favorites: ['resistor', 'led', 'npn', 'lm358', 'comparator', 'dc_source'],
   recent: [],
 };
@@ -139,6 +146,8 @@ class WorkspaceSettingsStore {
     root.dataset.theme = this.prefs.theme;
     root.dataset.expLevel = this.prefs.experienceLevel;
     root.dataset.studioBg = this.prefs.studioBg;
+    root.dataset.layout = this.prefs.workspaceLayout;
+    root.dataset.reducedMotion = String(this.prefs.reducedMotion);
     root.style.setProperty('--left-panel-w', `${this.prefs.leftWidth}px`);
     root.style.setProperty('--right-panel-w', `${this.prefs.rightWidth}px`);
   }

@@ -1,6 +1,7 @@
 import './styles/tokens.css';
 import './styles/main.css';
 import './styles/industrial-v31.css';
+import './styles/craft-v32.css';
 import type { CircuitLabController } from './circuits/ui/CircuitLabController';
 import { LabEngine } from './engine/LabEngine';
 import { autoSound } from './game/AutoSoundEngine';
@@ -15,8 +16,9 @@ import type { SystemId } from './types/lab';
 import { icon } from './ui/icons';
 import { attachPanelResizer } from './ui/PanelResizer';
 import { SettingsModal } from './ui/SettingsModal';
+import { ShortcutsModal } from './ui/ShortcutsModal';
 import { UIController } from './ui/UIController';
-import { workspaceSettings } from './ui/WorkspaceSettings';
+import { workspaceSettings, type WorkspaceLayout } from './ui/WorkspaceSettings';
 
 function bootstrap(): void {
   const viewport = document.getElementById('viewport-container');
@@ -236,9 +238,64 @@ function bootstrap(): void {
     requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
   });
 
-  // V3.1 Industrial Settings Modal, Quick Theme Switcher & Draggable Panel Splitters
+  // V3.1/V3.2 Industrial Settings Modal, Shortcuts Reference, 3 Workspace Layouts & Quick Theme Switcher
   const settingsModal = new SettingsModal();
+  const shortcutsModal = new ShortcutsModal();
   document.getElementById('btn-open-settings')?.addEventListener('click', () => settingsModal.toggle());
+  document.getElementById('btn-open-shortcuts')?.addEventListener('click', () => shortcutsModal.toggle());
+
+  const layoutSeg = document.getElementById('hdr-layout-seg');
+  const syncLayoutUi = () => {
+    const lay = workspaceSettings.get().workspaceLayout;
+    layoutSeg?.querySelectorAll<HTMLButtonElement>('[data-ws-layout]').forEach((b) => {
+      b.classList.toggle('active', b.dataset.wsLayout === lay);
+    });
+  };
+  workspaceSettings.subscribe(syncLayoutUi);
+  syncLayoutUi();
+  layoutSeg?.querySelectorAll<HTMLButtonElement>('[data-ws-layout]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.wsLayout as WorkspaceLayout;
+      workspaceSettings.update({ workspaceLayout: next });
+      requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
+    });
+  });
+
+  // Global Engineering Keyboard Shortcuts (?, 1-5, [, ], Esc)
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target as HTMLElement | null)?.tagName ?? '';
+    const editing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (e.key === 'Escape' && shortcutsModal.isOpen()) {
+      shortcutsModal.close();
+      return;
+    }
+    if (editing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+      e.preventDefault();
+      shortcutsModal.toggle();
+    } else if (e.key >= '1' && e.key <= '5') {
+      const order: SystemId[] = ['ems', 'power', 'chassis', 'circuits', 'canbus'];
+      ui?.switchToSystem(order[Number(e.key) - 1]);
+    } else if (e.key === '[') {
+      const btn = document.querySelector<HTMLButtonElement>(
+        currentSys === 'ems'
+          ? '#btn-collapse-left'
+          : currentSys === 'circuits'
+            ? '#cl-collapse-left'
+            : currentSys === 'power'
+              ? '#pw-collapse-left'
+              : currentSys === 'chassis'
+                ? '#ch-collapse-left'
+                : '#cn-collapse-left'
+      );
+      btn?.click();
+    } else if (e.key === ']') {
+      const btn = document.querySelector<HTMLButtonElement>(
+        currentSys === 'circuits' ? '#cl-collapse-right' : '#btn-close-right'
+      );
+      btn?.click();
+    }
+  });
 
   const btnTheme = document.getElementById('btn-theme-toggle');
   const syncThemeBtn = () => {

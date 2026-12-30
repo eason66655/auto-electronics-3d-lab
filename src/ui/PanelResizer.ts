@@ -52,8 +52,8 @@ export function attachPanelResizer(
   handle.addEventListener('pointercancel', endDrag);
 
   handle.addEventListener('dblclick', () => {
-    if (side === 'left') workspaceSettings.update({ leftWidth: 256 });
-    else workspaceSettings.update({ rightWidth: 316 });
+    if (side === 'left') workspaceSettings.update({ leftWidth: 244 });
+    else workspaceSettings.update({ rightWidth: 280 });
     window.dispatchEvent(new Event('resize'));
   });
 

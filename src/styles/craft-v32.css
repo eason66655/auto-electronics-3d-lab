@@ -1,0 +1,642 @@
+/* ============================================================================
+   AutoLab 3D V3.2 — Industrial Craft Polish Layer
+   Focus:
+     1. Legible typographic ramp (13.5-14px primary, 12-13px secondary, 16-24px readouts)
+     2. ZERO Chinese short-label vertical wrapping (horizontal scrollable chip rails)
+     3. Border-light layered surfaces + restrained semantic accent usage
+     4. Custom machined industrial range sliders (no browser-default blue inputs)
+     5. 3 Workspace Layouts (Teaching / Engineering / Immersive) + Motion controls
+     6. Seamless ViewCube & Right-Inspector spatial coordination + 2D clean overlay
+   ============================================================================ */
+
+:root {
+  --header-h: 46px;
+  --footer-h: 42px;
+  --dur-btn: 120ms;
+  --dur-panel: 210ms;
+  --fs-body: 13.5px;
+  --fs-ui: 13px;
+  --fs-sub: 12px;
+  --fs-title: 16px;
+  --fs-readout: 20px;
+}
+
+/* Reduced motion accessibility & battery preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+[data-reduced-motion='true'] *,
+[data-reduced-motion='true'] *::before,
+[data-reduced-motion='true'] *::after {
+  transition-duration: 0.01ms !important;
+  animation-duration: 0.01ms !important;
+}
+
+html, body {
+  font-size: var(--fs-body) !important;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Unified focus-visible ring across all interactive controls */
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--ind-accent) !important;
+  outline-offset: 1px !important;
+}
+
+/* ================= 1. TYPOGRAPHY & VISUAL HIERARCHY ================= */
+.brand-text h1 {
+  font-size: 14.5px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.015em !important;
+}
+
+.sys-tab {
+  font-size: 13px !important;
+  padding: 5px 11px !important;
+  height: 30px;
+  transition: background-color var(--dur-btn) ease, color var(--dur-btn) ease, border-color var(--dur-btn) ease !important;
+}
+
+.hdr-btn {
+  height: 30px !important;
+  font-size: 12.5px !important;
+  padding: 0 9px !important;
+}
+
+.hdr-layout-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--rad-sm);
+  background: var(--ind-bg-0);
+  border: 1px solid var(--ind-border-subtle);
+  flex-shrink: 0;
+}
+
+.hdr-layout-seg button {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-xs);
+  background: transparent;
+  color: var(--ind-text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color var(--dur-btn) ease, color var(--dur-btn) ease;
+}
+
+.hdr-layout-seg button:hover {
+  color: var(--ind-text-1);
+  background: var(--ind-hover);
+}
+
+.hdr-layout-seg button.active {
+  background: var(--ind-bg-2);
+  color: var(--ind-text-1);
+  border-color: var(--ind-border);
+}
+
+/* Panel Headers & Primary Tree / List Legibility (>= 13px) */
+.panel-header h2,
+.cl-insp-title-text {
+  font-size: 14px !important;
+  font-weight: 600 !important;
+}
+
+.panel-subtitle,
+.tree-code,
+.prc-cat,
+.cl-hint-strip {
+  font-size: 12px !important;
+  color: var(--ind-text-2) !important;
+}
+
+.tree-group-title {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0.02em !important;
+  color: var(--ind-text-2) !important;
+  padding: 8px 8px 4px !important;
+}
+
+.tree-item {
+  border-radius: var(--rad-sm) !important;
+  margin-bottom: 2px !important;
+  border: 1px solid transparent !important;
+}
+
+.tree-select-btn {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+  padding: 7px 8px !important;
+}
+
+.tree-name {
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  line-height: 1.35 !important;
+}
+
+.tree-eye-btn {
+  width: 28px !important;
+  height: 28px !important;
+  flex-shrink: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+/* Modules 02/03/05 Part Rows: Eliminate ugly single-line ellipsis truncation */
+.part-row-compact {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 8px 10px !important;
+  border: none !important;
+  border-bottom: 1px solid var(--ind-border-subtle) !important;
+  border-radius: var(--rad-sm) !important;
+  background: transparent !important;
+  min-height: 42px;
+}
+
+.part-row-compact:hover {
+  background: var(--ind-hover) !important;
+}
+
+.part-row-compact.active {
+  background: var(--ind-accent-bg) !important;
+}
+
+.part-row-compact .prc-name {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+
+.part-row-compact .prc-cat {
+  display: none !important;
+}
+
+.part-row-compact .exp-num {
+  flex-shrink: 0 !important;
+  font-size: 11.5px !important;
+  padding: 2px 6px !important;
+}
+
+/* ================= 2. ZERO CHINESE SHORT-LABEL WRAPPING (P0 FIX!) ================= */
+.quick-filter-row,
+#cl-cat-filters,
+#cl-exp-filters,
+#cl-ch-filters {
+  display: flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 7px 8px !important;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch;
+  flex-shrink: 0 !important;
+}
+.quick-filter-row::-webkit-scrollbar { display: none; }
+
+.quick-filter-row .chip-btn,
+.chip-btn {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: max-content !important;
+  white-space: nowrap !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding: 0 10px !important;
+  font-size: 12.5px !important;
+  line-height: 1 !important;
+  border-radius: var(--rad-sm) !important;
+  border-color: transparent !important;
+  background: var(--ind-bg-2) !important;
+}
+
+.chip-btn.active {
+  background: var(--ind-accent-bg) !important;
+  border-color: var(--ind-accent-border) !important;
+  color: var(--ind-accent) !important;
+}
+
+.cl-tab {
+  font-size: 13px !important;
+  padding: 6px 8px !important;
+  white-space: nowrap !important;
+}
+
+.cl-mode-strip {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 4px !important;
+  padding: 7px 8px 5px !important;
+  border-bottom: 1px solid var(--ind-border-subtle) !important;
+}
+
+.cl-mode-strip .mode-pill {
+  height: 28px !important;
+  font-size: 12.5px !important;
+  white-space: nowrap !important;
+  border-color: transparent !important;
+  background: transparent !important;
+}
+
+.cl-mode-strip .mode-pill.active {
+  background: var(--ind-bg-2) !important;
+  border-color: var(--ind-border) !important;
+  color: var(--ind-text-1) !important;
+}
+
+/* ================= 3. REDUCED BORDER NOISE & LAYERED DEPTH ================= */
+.cl-insp-section,
+.info-block,
+.prop-card {
+  border: none !important;
+  border-bottom: 1px solid var(--ind-border-subtle) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 10px 4px !important;
+}
+
+.cl-insp-section:last-child,
+.info-block:last-child {
+  border-bottom: none !important;
+}
+
+.cl-insp-section h4,
+.info-block h3 {
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  color: var(--ind-text-2) !important;
+  margin-bottom: 6px !important;
+}
+
+.cl-insp-kv {
+  background: var(--ind-bg-2) !important;
+  border: 1px solid var(--ind-border-subtle) !important;
+  border-radius: var(--rad-sm) !important;
+  padding: 8px 10px !important;
+}
+
+.cl-insp-kv span {
+  font-size: 12px !important;
+  color: var(--ind-text-2) !important;
+}
+
+.cl-insp-kv strong {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  color: var(--ind-text-1) !important;
+}
+
+.lib-tile {
+  border: 1px solid transparent !important;
+  background: var(--ind-bg-2) !important;
+  border-radius: var(--rad-sm) !important;
+  padding: 8px 6px !important;
+}
+.lib-tile:hover {
+  border-color: var(--ind-border) !important;
+  background: var(--ind-hover) !important;
+}
+.lib-tile .tile-name {
+  font-size: 12.5px !important;
+}
+
+.exp-card {
+  border: 1px solid transparent !important;
+  background: var(--ind-bg-2) !important;
+  border-radius: var(--rad-sm) !important;
+  padding: 10px 10px !important;
+  margin-bottom: 6px !important;
+}
+.exp-card:hover {
+  border-color: var(--ind-border) !important;
+}
+.exp-card.active {
+  border-color: var(--ind-accent-border) !important;
+  background: var(--ind-accent-bg) !important;
+}
+.exp-title {
+  font-size: 13px !important;
+  line-height: 1.4 !important;
+}
+
+.body-text,
+.lead-text,
+.kn-plain-text {
+  font-size: 13.5px !important;
+  line-height: 1.65 !important;
+  color: var(--ind-text-1) !important;
+}
+
+/* Important measurement data >= 18-24px */
+.dmm-value {
+  font-size: 26px !important;
+  letter-spacing: 0.03em !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+.psu-readout strong,
+.scope-hero-val {
+  font-size: 18px !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+#rpm-display {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+}
+
+/* ================= 4. CUSTOM MACHINED INDUSTRIAL RANGE SLIDERS ================= */
+input[type='range'] {
+  -webkit-appearance: none !important;
+  appearance: none !important;
+  height: 20px !important;
+  background: transparent !important;
+  cursor: pointer;
+  border: none !important;
+  padding: 0 !important;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ind-border);
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--ind-text-1);
+  border: 2px solid var(--ind-bg-1);
+  margin-top: -4.5px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+  transition: transform var(--dur-btn) ease, background-color var(--dur-btn) ease;
+}
+
+input[type='range']:hover::-webkit-slider-thumb {
+  background: var(--ind-accent);
+  transform: scale(1.12);
+}
+
+input[type='range']::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--ind-border);
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--ind-text-1);
+  border: 2px solid var(--ind-bg-1);
+}
+
+input[type='range']:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* ================= 5. VIEWCUBE / PANEL SPATIAL COORDINATION ================= */
+.panel-left,
+.panel-right,
+.cl-drawer-left,
+.cl-inspector-right,
+.pw-drawer-left {
+  transition: width var(--dur-panel) ease, opacity var(--dur-panel) ease !important;
+}
+
+/* Shift EMS ViewCube cleanly left when Right Inspector is open! */
+.lab-workspace:has(#panel-right:not(.hidden)) #viewport-container .viewcube-widget {
+  right: calc(var(--right-panel-w) + 14px) !important;
+}
+
+/* Hide 3D ViewCube completely when 2D Schematic View is active! */
+.circuit-lab-workspace.view-2d-active .viewcube-widget {
+  display: none !important;
+}
+
+/* Adjust Circuit Lab Top Tool Strip cleanly when Right Inspector is collapsed (Default!) */
+.circuit-lab-workspace:has(#cl-inspector-right.collapsed) .cl-inst-launcher {
+  right: 54px !important;
+  max-width: calc(100vw - var(--left-panel-w) - 70px) !important;
+}
+
+.circuit-lab-workspace:has(#cl-panel-left.collapsed):has(#cl-inspector-right.collapsed) .cl-inst-launcher {
+  left: 54px !important;
+  right: 54px !important;
+  max-width: calc(100vw - 108px) !important;
+}
+
+.circuit-lab-workspace:has(#cl-inspector-right.collapsed) .viewcube-widget {
+  right: 14px !important;
+}
+
+/* Right inspector close button crystal clear */
+#btn-close-right {
+  width: 28px !important;
+  height: 28px !important;
+  color: var(--ind-text-1) !important;
+  background: var(--ind-bg-2) !important;
+  border: 1px solid var(--ind-border) !important;
+  border-radius: var(--rad-sm) !important;
+}
+
+/* ================= 6. THREE WORKSPACE LAYOUT PRESETS ================= */
+[data-layout='immersive'] .panel-left,
+[data-layout='immersive'] .cl-drawer-left,
+[data-layout='immersive'] .pw-drawer-left,
+[data-layout='immersive'] .cl-inspector-right,
+[data-layout='immersive'] .panel-resize-handle {
+  display: none !important;
+}
+
+[data-layout='immersive'] .cl-inst-launcher {
+  left: 12px !important;
+  right: 12px !important;
+  max-width: calc(100vw - 24px) !important;
+}
+
+[data-layout='immersive'] .viewcube-widget {
+  right: 14px !important;
+}
+
+/* ================= 7. SHORTCUTS MODAL ================= */
+.ind-shortcuts-dialog {
+  max-width: 720px !important;
+}
+
+.sc-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  padding: 16px;
+  max-height: 72vh;
+  overflow-y: auto;
+}
+
+.sc-group {
+  background: var(--ind-bg-1);
+  border: 1px solid var(--ind-border-subtle);
+  border-radius: var(--rad-md);
+  padding: 12px;
+}
+
+.sc-group h4 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ind-accent);
+}
+
+.sc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.sc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--ind-text-1);
+}
+
+.sc-keys {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.sc-keys kbd {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 2px 6px;
+  border-radius: var(--rad-xs);
+  background: var(--ind-bg-2);
+  border: 1px solid var(--ind-border-strong);
+  color: var(--ind-text-1);
+  box-shadow: 0 1px 0 var(--ind-border);
+}
+
+.sc-keys em {
+  font-style: normal;
+  color: var(--ind-text-3);
+}
+
+/* ================= 8. BOTTOM BAR & MOBILE REFINEMENTS ================= */
+.cl-inst-launcher .inst-pill {
+  height: 28px !important;
+  font-size: 12.5px !important;
+  padding: 0 9px !important;
+}
+
+.control-dock .seg-btn,
+.cl-dock .seg-btn {
+  height: 26px !important;
+  font-size: 12px !important;
+  padding: 0 8px !important;
+  white-space: nowrap !important;
+}
+
+.control-dock .play-btn,
+.cl-dock .play-btn {
+  height: 26px !important;
+  font-size: 12.5px !important;
+  padding: 0 11px !important;
+}
+
+/* Wire display mode & staged explode inline controls */
+.explode-stage-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.explode-step-badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--ind-text-1);
+  background: var(--ind-bg-0);
+  border: 1px solid var(--ind-border-subtle);
+  border-radius: var(--rad-xs);
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.explode-step-toast {
+  position: absolute;
+  bottom: calc(var(--footer-h) + 12px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  max-width: min(560px, 86vw);
+  padding: 8px 14px;
+  border-radius: var(--rad-md);
+  background: var(--ind-bg-1);
+  border: 1px solid var(--ind-border-strong);
+  box-shadow: var(--ind-shadow-panel);
+  color: var(--ind-text-1);
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.explode-step-toast.hidden {
+  display: none !important;
+}
+
+.explode-step-toast strong {
+  color: var(--ind-accent);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+@media (max-width: 1280px) {
+  .hdr-layout-seg {
+    display: none !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .sc-grid {
+    grid-template-columns: 1fr;
+  }
+  #btn-open-shortcuts {
+    display: none !important;
+  }
+  .cl-inst-launcher .inst-pill {
+    font-size: 12px !important;
+    padding: 0 7px !important;
+  }
+}

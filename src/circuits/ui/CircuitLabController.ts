@@ -375,16 +375,23 @@ export class CircuitLabController {
     this.syncLauncherActiveStates();
     const syncResponsiveDrawers = () => {
       const compact = window.matchMedia('(max-width: 1080px)').matches;
+      const lay = workspaceSettings.get().workspaceLayout;
       if (compact) {
         rightInspEl?.classList.add('collapsed');
         leftDrawerEl?.classList.add('collapsed');
       } else {
         leftDrawerEl?.classList.remove('collapsed');
-        rightInspEl?.classList.remove('collapsed');
+        // Keep right inspector collapsed when idle unless Teaching layout or something is selected!
+        const hasSel = Boolean(this.engine.getSelectedCompId() || this.engine.getSelectedWireId());
+        if (lay === 'teaching' || hasSel) rightInspEl?.classList.remove('collapsed');
+        else rightInspEl?.classList.add('collapsed');
       }
     };
     syncResponsiveDrawers();
     window.matchMedia('(max-width: 1080px)').addEventListener('change', syncResponsiveDrawers);
+    workspaceSettings.subscribe(() => {
+      syncResponsiveDrawers();
+    });
   }
 
   public setActive(active: boolean): void {
@@ -842,6 +849,7 @@ export class CircuitLabController {
 
   private setViewMode(mode: '3d' | '2d'): void {
     this.viewMode = mode;
+    this.rootEl.classList.toggle('view-2d-active', mode === '2d');
     this.schematic2d.setActive(mode === '2d');
     this.rootEl.querySelector('#cl-btn-view-3d')?.classList.toggle('active', mode === '3d');
     this.rootEl.querySelector('#cl-btn-view-2d')?.classList.toggle('active', mode === '2d');
@@ -851,6 +859,15 @@ export class CircuitLabController {
     if (!this.rightInspTitleEl || !this.rightInspBodyEl) return;
     const doc = this.engine.getDocument();
     const selId = this.engine.getSelectedCompId();
+    const selWireId = this.engine.getSelectedWireId();
+    const rightEl = this.rootEl.querySelector<HTMLElement>('#cl-inspector-right');
+    if (rightEl && !window.matchMedia('(max-width: 1080px)').matches) {
+      if (selId || selWireId) {
+        rightEl.classList.remove('collapsed');
+      } else if (workspaceSettings.get().workspaceLayout !== 'teaching') {
+        rightEl.classList.add('collapsed');
+      }
+    }
     const comp = selId ? doc.components.find((c) => c.id === selId) ?? null : null;
     const rt = comp ? this.lastSnap?.components.get(comp.id) : undefined;
     renderCircuitRightInspector(
