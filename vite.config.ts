@@ -22,6 +22,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (id.includes('node_modules/three')) return 'vendor-three';
+          if (id.includes('node_modules/katex')) return 'vendor-katex';
           if (id.includes('/src/circuits/knowledge/')) return 'circuits-knowledge';
           if (id.includes('/src/circuits/catalog/')) return 'circuits-catalog';
           return undefined;

@@ -1150,3 +1150,247 @@ input[type='range']:disabled {
     display: flex !important;
   }
 }
+
+/* ================= 11. V3.2 KNOWLEDGE ENCYCLOPEDIA, KATEX & SVG MANUAL ================= */
+.sch-svg-card {
+  background: var(--ind-bg-0);
+  border: 1px solid var(--ind-border);
+  border-radius: var(--rad-sm);
+  padding: 10px 8px;
+  overflow: hidden;
+  --sch-fg: #eceff3;
+  --sch-body: #181c20;
+  --sch-wire: #9aa8b8;
+}
+
+[data-theme='light'] .sch-svg-card {
+  --sch-fg: #15191f;
+  --sch-body: #ffffff;
+  --sch-wire: #334155;
+}
+
+.sch-svg-diagram {
+  width: 100%;
+  height: auto;
+  max-height: 248px;
+  display: block;
+}
+
+.sch-svg-empty {
+  font-size: 12.5px;
+  color: var(--ind-text-3);
+  padding: 10px 0;
+}
+
+/* KaTeX Math Rendering Containers */
+.kn-katex-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  line-height: 1.75;
+  padding: 8px 11px !important;
+  background: var(--ind-bg-0) !important;
+  border: 1px solid var(--ind-border) !important;
+  border-radius: var(--rad-sm) !important;
+  overflow-x: auto;
+}
+
+.kn-katex-box .katex {
+  font-size: 1.05em !important;
+  color: var(--ind-text-1) !important;
+}
+
+.math-clause {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.math-clause-sep {
+  color: var(--ind-text-3);
+  font-weight: 700;
+}
+
+.math-cn-lbl,
+.math-cn-note {
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  color: var(--ind-text-2);
+}
+
+.kn-tier-lbl {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ind-accent);
+  letter-spacing: 0.03em;
+  margin: 4px 0 4px;
+}
+
+/* Photo Click-to-Zoom & Lightbox */
+.kn-photo-zoomable {
+  position: relative;
+  cursor: zoom-in;
+}
+
+.kn-photo-zoom-badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: var(--rad-xs);
+  background: rgba(16, 18, 20, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e8eaed;
+  font-size: 11px;
+  pointer-events: none;
+  opacity: 0.85;
+  transition: opacity 140ms ease;
+}
+
+.kn-photo-zoomable:hover .kn-photo-zoom-badge {
+  opacity: 1;
+}
+
+.kn-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background: rgba(10, 12, 15, 0.88);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.kn-lightbox.hidden {
+  display: none !important;
+}
+
+.kn-lightbox-inner {
+  position: relative;
+  max-width: min(92vw, 960px);
+  max-height: 88vh;
+  background: var(--ind-bg-1);
+  border: 1px solid var(--ind-border-strong);
+  border-radius: var(--rad-md);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+
+.kn-lightbox-inner img {
+  max-width: 100%;
+  max-height: 74vh;
+  object-fit: contain;
+  border-radius: var(--rad-sm);
+  background: #0d1014;
+}
+
+.kn-lb-close {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+}
+
+.kn-lb-cap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--ind-text-2);
+}
+
+/* Standalone Expanded 3D Inspection Stage */
+.kn-grid-2.kn-3d-expanded {
+  grid-template-columns: 1fr !important;
+}
+
+.kn-grid-2.kn-3d-expanded #kn-photo-card {
+  display: none !important;
+}
+
+.kn-grid-2.kn-3d-expanded .kn-3d-viewport {
+  height: 440px !important;
+}
+
+/* Readable Widened Pin Table + Hover 3D Pin Linkage */
+.kn-table-scroll {
+  overflow-x: auto;
+}
+
+.kn-pin-table th.kn-col-pin,
+.kn-pin-table td.kn-col-pin {
+  min-width: 74px;
+  white-space: nowrap;
+}
+
+.kn-pin-table th.kn-col-role,
+.kn-pin-table td.kn-col-role {
+  min-width: 96px;
+  white-space: nowrap;
+}
+
+.kn-pin-row {
+  cursor: pointer;
+  transition: background-color 110ms ease;
+}
+
+.kn-pin-row:hover,
+.kn-pin-row.active-pin {
+  background: rgba(86, 168, 245, 0.12) !important;
+}
+
+.kn-pin-row.active-pin .kn-pin-chip {
+  background: var(--ind-accent) !important;
+  color: #ffffff !important;
+}
+
+/* Cross-Component & Related Experiment Chips */
+.kn-xref-cloud {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.kn-xref-chip,
+.kn-exp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: var(--rad-sm);
+  border: 1px solid var(--ind-border);
+  background: var(--ind-bg-2);
+  color: var(--ind-text-1);
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.kn-xref-chip small {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--ind-text-3);
+}
+
+.kn-exp-chip b {
+  font-family: var(--font-mono);
+  color: var(--ind-accent);
+  font-size: 11.5px;
+}
+
+.kn-xref-chip:hover,
+.kn-exp-chip:hover {
+  border-color: var(--ind-accent);
+  background: var(--ind-bg-hover);
+}
+
+.kn-xref-empty {
+  font-size: 12.5px;
+  color: var(--ind-text-3);
+}

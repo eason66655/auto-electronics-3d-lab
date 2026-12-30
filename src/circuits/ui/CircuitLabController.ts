@@ -36,7 +36,9 @@ import {
 } from '../catalog/experimentGrading';
 import { evaluateDedicatedTheory } from '../catalog/experimentTheoryEngine';
 import { Schematic2DEditor } from '../schematic/Schematic2DEditor';
+import { renderCircuitSvgPreview } from '../schematic/CircuitSvgPreview';
 import { icon } from '../../ui/icons';
+import { renderFormulaHtml } from '../../ui/mathFormat';
 import { attachPanelResizer } from '../../ui/PanelResizer';
 import { workspaceSettings } from '../../ui/WorkspaceSettings';
 import { renderCircuitRightInspector, renderWireInspector } from './CircuitInspectorRenderer';
@@ -291,6 +293,14 @@ export class CircuitLabController {
       onAddToBench: (type) => {
         this.engine.addComponent(type);
         this.audio.playWireSnap();
+      },
+      onLaunchExperiment: (expId) => {
+        const exp = ALL_EXPERIMENTS.find((e) => e.id === expId);
+        if (exp) {
+          this.setTeachingMode('study');
+          this.loadExperiment(exp, true);
+          this.setOpenTool('manual');
+        }
       },
     });
     this.profileModal = new LearningProfileModal({
@@ -1831,7 +1841,13 @@ export class CircuitLabController {
 
         <div class="info-block"><h4>1. 实验目标与理论知识</h4><p class="body-text">${exp.purpose}</p><p class="body-text" style="margin-top:6px">${exp.principle}</p></div>
         <div class="info-block"><h4>2. 所需元器件</h4><div class="tag-cloud">${exp.requiredParts.map((p) => `<span class="part-pill">${p}</span>`).join('')}</div></div>
-        <div class="info-block"><h4>3. 电路连接图</h4><pre class="schematic-box">${exp.schematicAscii.trim()}</pre></div>
+        <div class="info-block">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
+            <h4 style="margin:0">3. 标准 IEC 电路原理图</h4>
+            <button type="button" class="seg-btn" id="cl-man-open-2d" title="切换至可交互 2D 原理图编辑模式">${icon('schematic2d', 11)} 打开 2D 编辑</button>
+          </div>
+          ${renderCircuitSvgPreview(exp.circuit)}
+        </div>
         <div class="info-block">
           <h4>4. 分步骤接线清单（可勾选）</h4>
           <ul class="step-check-list">
@@ -1851,6 +1867,7 @@ export class CircuitLabController {
     this.manualBodyEl.querySelector('#cl-man-practice')?.addEventListener('click', () => this.loadExperimentPractice(exp));
     this.manualBodyEl.querySelector('#cl-man-blank')?.addEventListener('click', () => this.loadExperiment(exp, false));
     this.manualBodyEl.querySelector('#cl-man-grade')?.addEventListener('click', () => this.runExperimentAutoGrade());
+    this.manualBodyEl.querySelector('#cl-man-open-2d')?.addEventListener('click', () => this.setViewMode('2d'));
 
     this.manualBodyEl.querySelector('#cl-rec-auto')?.addEventListener('click', () => this.addMeasurementRecord('auto'));
     this.manualBodyEl.querySelector('#cl-rec-manual')?.addEventListener('click', () => this.addMeasurementRecord('manual'));
@@ -1939,7 +1956,7 @@ export class CircuitLabController {
             <strong>${r.metric}</strong>
             <span style="color:${r.withinExpectation ? 'var(--ind-ok)' : 'var(--ind-warn)'};font-weight:600;font-size:10.5px">${r.withinExpectation ? '符合预期' : '偏离/饱和'}</span>
           </div>
-          <div class="theory-formula">${r.formula}</div>
+          <div class="theory-formula kn-katex-box">${renderFormulaHtml(r.formula)}</div>
           <div class="theory-sub-line">参数：${r.paramsSummary}</div>
           <div class="theory-sub-line">代入：${r.substitution}</div>
           <div class="theory-metrics">

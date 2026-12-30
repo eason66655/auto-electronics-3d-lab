@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { COMPONENT_CATALOG, COMPONENT_LIST } from '../catalog/componentCatalog';
+import { ALL_EXPERIMENTS } from '../catalog/allExperiments';
 import {
   buildComponentVisual,
   CircuitMaterials,
@@ -8,6 +9,8 @@ import {
 } from '../scene/ComponentMeshFactory';
 import { evalLdrResistance, evalNtcResistance } from '../solver/CircuitSolver';
 import { icon } from '../../ui/icons';
+import { renderFormulaHtml } from '../../ui/mathFormat';
+import { workspaceSettings } from '../../ui/WorkspaceSettings';
 import type { ComponentType, PlacedComponent } from '../types';
 import {
   getComponentKnowledge,
@@ -19,6 +22,7 @@ import {
 
 export interface KnowledgeModalCallbacks {
   onAddToBench?: (type: ComponentType) => void;
+  onLaunchExperiment?: (expId: string) => void;
 }
 
 /**
@@ -41,6 +45,8 @@ export class ComponentKnowledgeModal {
   private activeVisual: BuiltComponentVisual | null = null;
   private rafId = 0;
   private autoRotate = true;
+  private is3dExpanded = false;
+  private hoveredPinId: string | null = null;
 
   // Dynamic working-process canvas demo state
   private demoPhase = 0;
@@ -95,6 +101,21 @@ export class ComponentKnowledgeModal {
 
     const kn = getComponentKnowledge(type);
     this.resetDemoDefaults(kn.demoKind);
+    this.is3dExpanded = false;
+    this.hoveredPinId = null;
+
+    const def = COMPONENT_CATALOG[type];
+    const isFav = workspaceSettings.get().favorites.includes(type);
+
+    // Cross-jump related components (same category + closely paired devices)
+    const relatedComps = COMPONENT_LIST.filter(
+      (c) => c.type !== type && c.category === def.category
+    ).slice(0, 6);
+
+    // Related experiments using this component
+    const relatedExps = ALL_EXPERIMENTS.filter((exp) =>
+      exp.circuit.components.some((c) => c.type === type)
+    ).slice(0, 8);
 
     const optionsHtml = COMPONENT_LIST.map(
       (c) =>
@@ -103,7 +124,7 @@ export class ComponentKnowledgeModal {
 
     const photoHtml = kn.realPhoto
       ? `
-        <div class="kn-photo-frame">
+        <div class="kn-photo-frame kn-photo-zoomable" id="kn-photo-zoom-trigger" title="点击放大查看高清实物图">
           <img
             src="${kn.realPhoto.imageUrl}"
             alt="${kn.cnName} 实物照片"
@@ -115,6 +136,7 @@ export class ComponentKnowledgeModal {
             <strong>实物图加载受限（网络或跨域拦截）</strong>
             <p>请点击下方链接直达 Wikimedia Commons 查看原图，或拖拽右侧实时 3D 模型观察。</p>
           </div>
+          <span class="kn-photo-zoom-badge">点击放大</span>
         </div>
         <div class="kn-photo-meta">
           <span class="kn-license-badge">${kn.realPhoto.license}</span>
@@ -133,14 +155,16 @@ export class ComponentKnowledgeModal {
       `;
 
     const pinsHtml = kn.pinGuide
-      .map(
-        (p) => `
-        <tr>
-          <td><span class="kn-pin-chip">${p.name}</span></td>
-          <td>${p.role}</td>
-          <td>${p.desc}</td>
-        </tr>`
-      )
+      .map((p, idx) => {
+        const pinObj = def.pins[idx];
+        const pinIdAttr = pinObj ? `data-pin-id="${pinObj.id}"` : '';
+        return `
+        <tr class="kn-pin-row" ${pinIdAttr} title="悬停联动高亮右侧 3D 元件对应引脚">
+          <td class="kn-col-pin"><span class="kn-pin-chip">${p.name}</span></td>
+          <td class="kn-col-role">${p.role}</td>
+          <td class="kn-col-desc">${p.desc}</td>
+        </tr>`;
+      })
       .join('');
 
     const modelsHtml = kn.commonModels
@@ -172,6 +196,22 @@ export class ComponentKnowledgeModal {
       )
       .join('');
 
+    const relatedCompsHtml = relatedComps
+      .map(
+        (rc) =>
+          `<button type="button" class="kn-xref-chip" data-jump-comp="${rc.type}">${rc.name} <small>${rc.shortCode}</small></button>`
+      )
+      .join('');
+
+    const relatedExpsHtml = relatedExps.length
+      ? relatedExps
+          .map(
+            (ex) =>
+              `<button type="button" class="kn-exp-chip" data-launch-exp="${ex.id}"><b>实验 ${String(ex.index).padStart(2, '0')}</b> ${ex.title} →</button>`
+          )
+          .join('')
+      : `<span class="kn-xref-empty">该元件可用于自由实验台或排故工单自由搭建</span>`;
+
     this.overlayEl.innerHTML = `
       <div class="kn-modal-dialog" role="dialog" aria-modal="true" aria-label="${kn.cnName} 电子元件知识卡片">
         <header class="kn-modal-header">
@@ -183,6 +223,7 @@ export class ComponentKnowledgeModal {
             </div>
           </div>
           <div class="kn-header-controls">
+            <button type="button" class="seg-btn ${isFav ? 'active' : ''}" id="kn-btn-fav" title="收藏/取消收藏该元件">${isFav ? '★ 已收藏' : '☆ 收藏'}</button>
             <select id="kn-comp-switcher" class="kn-switcher" title="切换查看 36 种电子元件">${optionsHtml}</select>
             ${
               this.callbacks.onAddToBench
@@ -195,20 +236,21 @@ export class ComponentKnowledgeModal {
 
         <div class="kn-modal-body">
           <!-- Row 1: Real Licensed Photo + Live 3D Rotatable Model -->
-          <div class="kn-grid-2">
-            <section class="kn-card">
+          <div class="kn-grid-2" id="kn-media-grid">
+            <section class="kn-card" id="kn-photo-card">
               <div class="kn-card-head">
                 <h3>${icon('camera', 13)} 真实实物照片 <small>(Wikimedia Commons 实拍/许可溯源)</small></h3>
               </div>
               ${photoHtml}
             </section>
 
-            <section class="kn-card">
+            <section class="kn-card" id="kn-3d-card">
               <div class="kn-card-head">
-                <h3>${icon('cube3d', 13)} 可交互 3D 结构模型 <small>(左键旋转 · 滚轮缩放 · 右键平移)</small></h3>
+                <h3>${icon('cube3d', 13)} 可交互 3D 结构模型 <small>(悬停下方引脚表可联动高亮)</small></h3>
                 <div class="kn-3d-tools">
-                  <button class="seg-btn active" id="kn-3d-spin">自动旋转</button>
-                  <button class="seg-btn" id="kn-3d-reset">复位</button>
+                  <button type="button" class="seg-btn active" id="kn-3d-spin">旋转</button>
+                  <button type="button" class="seg-btn" id="kn-3d-expand" title="展开/还原独立大尺寸 3D 检视视图">放大视图</button>
+                  <button type="button" class="seg-btn" id="kn-3d-reset">复位</button>
                 </div>
               </div>
               <div class="kn-3d-viewport" id="kn-3d-viewport"></div>
@@ -229,20 +271,26 @@ export class ComponentKnowledgeModal {
             </section>
           </div>
 
-          <!-- Row 3: Pin Table + Plain Working Principle -->
+          <!-- Row 3: Pin Table (Hover -> 3D Pin Highlight!) + Vocational 3-Tier Principle & KaTeX Formula -->
           <div class="kn-grid-2">
             <section class="kn-card">
-              <div class="kn-card-head"><h3>${icon('pin', 13)} 引脚名称与功能定义</h3></div>
-              <table class="kn-pin-table">
-                <thead><tr><th>引脚</th><th>角色</th><th>电气功能说明</th></tr></thead>
-                <tbody>${pinsHtml}</tbody>
-              </table>
+              <div class="kn-card-head">
+                <h3>${icon('pin', 13)} 引脚名称与功能定义 <small>(鼠标移至行上联动高亮 3D 引脚)</small></h3>
+              </div>
+              <div class="kn-table-scroll">
+                <table class="kn-pin-table">
+                  <thead><tr><th class="kn-col-pin">引脚</th><th class="kn-col-role">角色</th><th>电气功能说明</th></tr></thead>
+                  <tbody>${pinsHtml}</tbody>
+                </table>
+              </div>
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>${icon('bookOpen', 13)} 通俗工作原理与核心公式</h3></div>
+              <div class="kn-card-head"><h3>${icon('bookOpen', 13)} 直观工作原理与核心公式</h3></div>
+              <div class="kn-tier-lbl">① 直观工作过程</div>
               <p class="kn-plain-text">${kn.plainPrinciple}</p>
-              <div class="kn-formula-box">${kn.keyFormula}</div>
+              <div class="kn-tier-lbl">② 工程定义与数学公式</div>
+              <div class="kn-formula-box kn-katex-box">${renderFormulaHtml(kn.keyFormula)}</div>
             </section>
           </div>
 
@@ -266,7 +314,7 @@ export class ComponentKnowledgeModal {
             </section>
 
             <section class="kn-card">
-              <div class="kn-card-head"><h3>${icon('chassis', 13)} 实车汽车电子应用实例</h3></div>
+              <div class="kn-card-head"><h3>${icon('chassis', 13)} ③ 实车汽车电子应用实例</h3></div>
               <ul class="kn-bullet-list">${appsHtml}</ul>
             </section>
           </div>
@@ -283,6 +331,36 @@ export class ComponentKnowledgeModal {
               <div class="kn-fail-list">${failHtml}</div>
             </section>
           </div>
+
+          <!-- Row 7: Cross-Jump Navigation & Related Experiments Quick Entry -->
+          <div class="kn-grid-2">
+            <section class="kn-card">
+              <div class="kn-card-head"><h3>${icon('layers', 13)} 相关联知识点快速跳转</h3></div>
+              <div class="kn-xref-cloud">${relatedCompsHtml}</div>
+            </section>
+
+            <section class="kn-card">
+              <div class="kn-card-head"><h3>${icon('circuit', 13)} 关联实训实验快捷入口</h3></div>
+              <div class="kn-xref-cloud">${relatedExpsHtml}</div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Photo Zoom Lightbox -->
+        <div class="kn-lightbox hidden" id="kn-photo-lightbox">
+          <div class="kn-lightbox-inner">
+            <button type="button" class="kn-close-btn kn-lb-close" id="kn-lb-close" title="关闭预览">✕</button>
+            ${
+              kn.realPhoto
+                ? `<img src="${kn.realPhoto.imageUrl}" alt="${kn.cnName} 高清实物照片" referrerpolicy="no-referrer" />
+                   <div class="kn-lb-cap">
+                     <span class="kn-license-badge">${kn.realPhoto.license}</span>
+                     <span>${kn.realPhoto.caption}</span>
+                     <a href="${kn.realPhoto.pageUrl}" target="_blank" rel="noopener noreferrer" class="kn-source-link">Wikimedia 原页 ↗</a>
+                   </div>`
+                : ''
+            }
+          </div>
         </div>
       </div>
     `;
@@ -298,6 +376,77 @@ export class ComponentKnowledgeModal {
       photoImg.addEventListener('error', showFb);
       if (photoImg.complete && photoImg.naturalWidth === 0) showFb();
     }
+
+    // Photo Click-to-Zoom Lightbox
+    const lightbox = this.overlayEl.querySelector<HTMLElement>('#kn-photo-lightbox');
+    this.overlayEl.querySelector('#kn-photo-zoom-trigger')?.addEventListener('click', () => {
+      if (photoImg && photoImg.style.display !== 'none') {
+        lightbox?.classList.remove('hidden');
+      }
+    });
+    this.overlayEl.querySelector('#kn-lb-close')?.addEventListener('click', () => lightbox?.classList.add('hidden'));
+    lightbox?.addEventListener('click', (e) => {
+      if (e.target === lightbox) lightbox.classList.add('hidden');
+    });
+
+    // Favorite Toggle
+    const favBtn = this.overlayEl.querySelector<HTMLButtonElement>('#kn-btn-fav');
+    favBtn?.addEventListener('click', () => {
+      workspaceSettings.toggleFavorite(this.currentType);
+      const nowFav = workspaceSettings.get().favorites.includes(this.currentType);
+      favBtn.classList.toggle('active', nowFav);
+      favBtn.textContent = nowFav ? '★ 已收藏' : '☆ 收藏';
+    });
+
+    // Cross-component Jump & Related Experiment Quick Launch
+    this.overlayEl.querySelectorAll<HTMLButtonElement>('[data-jump-comp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.jumpComp as ComponentType;
+        this.currentType = next;
+        this.renderCard(next);
+      });
+    });
+    this.overlayEl.querySelectorAll<HTMLButtonElement>('[data-launch-exp]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const expId = btn.dataset.launchExp!;
+        this.close();
+        this.callbacks.onLaunchExperiment?.(expId);
+      });
+    });
+
+    // Pin Table Hover <-> 3D Pin Beacon Highlight
+    this.overlayEl.querySelectorAll<HTMLTableRowElement>('.kn-pin-row[data-pin-id]').forEach((row) => {
+      const pid = row.dataset.pinId!;
+      row.addEventListener('mouseenter', () => {
+        row.classList.add('active-pin');
+        this.highlight3DPin(pid);
+      });
+      row.addEventListener('mouseleave', () => {
+        row.classList.remove('active-pin');
+        this.highlight3DPin(null);
+      });
+    });
+
+    // Standalone Expanded 3D Inspection View Toggle
+    const expandBtn = this.overlayEl.querySelector<HTMLButtonElement>('#kn-3d-expand');
+    const mediaGrid = this.overlayEl.querySelector<HTMLElement>('#kn-media-grid');
+    const vp = this.overlayEl.querySelector<HTMLElement>('#kn-3d-viewport');
+    expandBtn?.addEventListener('click', () => {
+      this.is3dExpanded = !this.is3dExpanded;
+      mediaGrid?.classList.toggle('kn-3d-expanded', this.is3dExpanded);
+      expandBtn.classList.toggle('active', this.is3dExpanded);
+      expandBtn.textContent = this.is3dExpanded ? '还原双栏' : '放大视图';
+      requestAnimationFrame(() => {
+        if (vp && this.renderer && this.camera) {
+          const nw = Math.max(280, vp.clientWidth);
+          const nh = Math.max(200, vp.clientHeight);
+          this.renderer.setSize(nw, nh);
+          this.camera.aspect = nw / nh;
+          this.camera.updateProjectionMatrix();
+        }
+      });
+    });
+
     this.overlayEl.querySelector('#kn-btn-close')?.addEventListener('click', () => this.close());
     this.overlayEl.querySelector('#kn-btn-add')?.addEventListener('click', () => {
       this.callbacks.onAddToBench?.(this.currentType);
@@ -328,8 +477,23 @@ export class ComponentKnowledgeModal {
     this.bindDemoControls(kn);
 
     // Boot 3D rotatable model + live animation loop
-    const vp = this.overlayEl.querySelector<HTMLElement>('#kn-3d-viewport');
     if (vp) this.mount3DPreview(vp, type);
+  }
+
+  private highlight3DPin(pinId: string | null): void {
+    this.hoveredPinId = pinId;
+    if (!this.activeVisual) return;
+    this.activeVisual.setPinOverlayVisible(Boolean(pinId), pinId);
+    for (const [id, mesh] of this.activeVisual.pinMeshes.entries()) {
+      const isHot = pinId !== null && id === pinId;
+      mesh.scale.setScalar(isHot ? 1.55 : 1.0);
+      const mat = mesh.material as THREE.MeshStandardMaterial;
+      if (mat && 'emissive' in mat) {
+        mat.emissive.setHex(isHot ? 0x56a8f5 : 0x000000);
+        mat.emissiveIntensity = isHot ? 0.9 : 0;
+      }
+    }
+    void this.hoveredPinId;
   }
 
   private resetDemoDefaults(kind: DynamicDemoKind): void {
@@ -538,7 +702,7 @@ export class ComponentKnowledgeModal {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0b1220);
+    scene.background = new THREE.Color(0x161a1e);
 
     const camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 40);
     camera.position.set(1.75, 1.35, 2.05);
@@ -550,25 +714,25 @@ export class ComponentKnowledgeModal {
     controls.maxDistance = 6.5;
     controls.target.set(0, 0.25, 0);
     controls.autoRotate = this.autoRotate;
-    controls.autoRotateSpeed = 2.2;
+    controls.autoRotateSpeed = 1.6;
 
-    // Industrial studio lighting
-    scene.add(new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 1.1));
-    const key = new THREE.DirectionalLight(0xffffff, 2.1);
+    // Neutral calibrated industrial product studio lighting (V3.2)
+    scene.add(new THREE.HemisphereLight(0xf2f5f8, 0x262b31, 0.95));
+    const key = new THREE.DirectionalLight(0xfffaf2, 2.0);
     key.position.set(3, 5, 4);
     scene.add(key);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 1.0);
+    const rim = new THREE.DirectionalLight(0xe2e8f0, 0.72);
     rim.position.set(-4, 3, -3);
     scene.add(rim);
 
-    // Subtle circular turntable pedestal
+    // Subtle matte charcoal turntable pedestal
     const base = new THREE.Mesh(
       new THREE.CylinderGeometry(1.15, 1.25, 0.06, 48),
-      new THREE.MeshStandardMaterial({ color: 0x162236, metalness: 0.35, roughness: 0.55 })
+      new THREE.MeshStandardMaterial({ color: 0x22272e, metalness: 0.2, roughness: 0.72 })
     );
     base.position.y = -0.03;
     scene.add(base);
-    const grid = new THREE.PolarGridHelper(1.1, 8, 4, 36, 0x1e3a5f, 0x132036);
+    const grid = new THREE.PolarGridHelper(1.1, 8, 4, 36, 0x353c45, 0x262b32);
     grid.position.y = 0.004;
     scene.add(grid);
 
