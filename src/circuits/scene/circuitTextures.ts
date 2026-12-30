@@ -15,74 +15,125 @@ function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRendering
   return [c, ctx];
 }
 
-/** Tactile Teal-Emerald Silicone Electronics Repair Mat (OLFA / CRUMB style!) */
+/** Tactile Matte Laboratory ESD Antistatic Silicone Mat with X/Y Metric Ruler & Micro-Grain */
 export function createRefinedEsdMatTexture(): THREE.CanvasTexture {
   const [c, ctx] = createCanvas(1024, 512);
 
-  // Rich tactile teal-emerald silicone mat with soft studio lighting vignette
-  const grad = ctx.createRadialGradient(512, 256, 60, 512, 256, 640);
-  grad.addColorStop(0, '#1e5b53');
-  grad.addColorStop(0.65, '#174943');
-  grad.addColorStop(1, '#113834');
+  // Restrained low-saturation industrial ESD sage-teal (avoids cartoon green)
+  const grad = ctx.createRadialGradient(512, 256, 70, 512, 256, 650);
+  grad.addColorStop(0, '#1e4b45');
+  grad.addColorStop(0.65, '#173d38');
+  grad.addColorStop(1, '#112e2b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 1024, 512);
 
-  // Subtle matte silicone micro-texture grain
-  ctx.fillStyle = 'rgba(255,255,255,0.018)';
-  for (let i = 0; i < 2400; i++) {
-    ctx.fillRect((i * 197) % 1024, (i * 89) % 512, 2, 2);
+  // Fine matte silicone micro-pebble speckle
+  for (let i = 0; i < 4200; i++) {
+    const x = (i * 197 + 13) % 1024;
+    const y = (i * 89 + 7) % 512;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.035)';
+    ctx.fillRect(x, y, 2, 2);
   }
 
-  // Crisp cutting-mat technical gridlines (soft pale mint-white)
-  ctx.strokeStyle = 'rgba(209, 250, 229, 0.11)';
+  // Subtle perimeter contact-shadow vignette inside raised mat lip
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.32)';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 1010, 498);
+
+  // Precision 1cm technical gridlines (soft pale mint)
+  ctx.strokeStyle = 'rgba(209, 250, 229, 0.09)';
   ctx.lineWidth = 1;
   for (let x = 32; x <= 992; x += 32) {
     ctx.beginPath();
-    ctx.moveTo(x, 42);
+    ctx.moveTo(x, 38);
     ctx.lineTo(x, 470);
     ctx.stroke();
   }
-  for (let y = 42; y <= 470; y += 32) {
+  for (let y = 38; y <= 470; y += 32) {
     ctx.beginPath();
     ctx.moveTo(32, y);
     ctx.lineTo(992, y);
     ctx.stroke();
   }
 
-  // Major 2-grid crosshairs
-  ctx.strokeStyle = 'rgba(236, 253, 245, 0.24)';
-  ctx.lineWidth = 1.4;
+  // Major 2cm crosshairs
+  ctx.strokeStyle = 'rgba(236, 253, 245, 0.22)';
+  ctx.lineWidth = 1.25;
   for (let x = 64; x <= 960; x += 64) {
-    for (let y = 74; y <= 458; y += 64) {
+    for (let y = 70; y <= 454; y += 64) {
       ctx.beginPath();
-      ctx.moveTo(x - 5, y);
-      ctx.lineTo(x + 5, y);
-      ctx.moveTo(x, y - 5);
-      ctx.lineTo(x, y + 5);
+      ctx.moveTo(x - 4.5, y);
+      ctx.lineTo(x + 4.5, y);
+      ctx.moveTo(x, y - 4.5);
+      ctx.lineTo(x, y + 4.5);
       ctx.stroke();
     }
   }
 
-  // Crisp perimeter border & bottom centimeter ruler ticks
-  ctx.strokeStyle = 'rgba(236, 253, 245, 0.34)';
-  ctx.lineWidth = 2;
+  // Perimeter silkscreen frame + bottom & left millimeter/centimeter ruler scales
+  ctx.strokeStyle = 'rgba(236, 253, 245, 0.28)';
+  ctx.lineWidth = 1.6;
   ctx.strokeRect(26, 24, 972, 464);
 
-  ctx.fillStyle = 'rgba(236, 253, 245, 0.55)';
+  ctx.fillStyle = 'rgba(236, 253, 245, 0.56)';
   ctx.font = '600 10px monospace';
-  for (let cm = 0; cm <= 30; cm++) {
-    const x = 32 + cm * 32;
-    const tickH = cm % 5 === 0 ? 10 : 5;
-    ctx.fillRect(x, 488 - tickH, 1.5, tickH);
-    if (cm % 5 === 0 && cm <= 20) {
-      ctx.fillText(`${cm}`, x + 3, 482);
+  for (let mm = 0; mm <= 150; mm++) {
+    const x = 32 + mm * 6.4;
+    if (x > 985) break;
+    const isCm = mm % 10 === 0;
+    const isHalf = mm % 5 === 0;
+    const tickH = isCm ? 11 : isHalf ? 7 : 4;
+    ctx.fillRect(x, 488 - tickH, isCm ? 1.4 : 0.9, tickH);
+    if (isCm && mm <= 100) {
+      ctx.fillText(`${mm / 10}`, x + 3, 481);
     }
   }
-  ctx.fillText('AUTOLAB ESD SILICONE MAT · 500°C', 748, 482);
+  for (let cm = 0; cm <= 13; cm++) {
+    const y = 468 - cm * 32;
+    if (y < 34) break;
+    ctx.fillRect(26, y, cm % 5 === 0 ? 10 : 5, 1.3);
+  }
+  ctx.fillText('AUTOLAB ESD SAFE · 10⁶–10⁹ Ω/sq · 500°C', 710, 481);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  return tex;
+}
+
+/** Procedural fine silicone micro-pebble bump map for tactile ESD mat */
+export function createEsdMatBumpTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(256, 256);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 6500; i++) {
+    const x = (i * 97 + 17) % 256;
+    const y = (i * 53 + 29) % 256;
+    const v = 108 + ((i * 31) % 44);
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, y, 2, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(8, 5);
+  return tex;
+}
+
+/** Natural horizontal oak grain bump map for studio workbench tabletop */
+export function createWoodBumpTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(256, 256);
+  ctx.fillStyle = '#808080';
+  ctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y++) {
+    const g = 115 + Math.round(Math.sin(y * 0.22) * 14 + Math.cos(y * 0.07) * 10);
+    ctx.fillStyle = `rgb(${g},${g},${g})`;
+    ctx.fillRect(0, y, 256, 1);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
   return tex;
 }
 

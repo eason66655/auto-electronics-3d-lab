@@ -8,6 +8,8 @@ import type {
   ExperimentSpec,
   PlacedComponent,
   SimulationSnapshot,
+  WireEndpoint,
+  WireSegment,
 } from '../types';
 
 export interface InspectorActionHandlers {
@@ -20,6 +22,101 @@ export interface InspectorActionHandlers {
   onReplace: (compId: string) => void;
   onOpenManual: () => void;
   onSwitchView2D: () => void;
+  onRecolorWire?: (wireId: string, colorHex: string) => void;
+  onDeleteWire?: (wireId: string) => void;
+}
+
+const epKey = (ep: WireEndpoint) => (ep.kind === 'hole' ? `hole:${ep.holeId}` : `pin:${ep.componentId}:${ep.pinId}`);
+const epLabel = (ep: WireEndpoint, doc: CircuitDocument) => {
+  if (ep.kind === 'hole') return `面包板孔 ${ep.holeId}`;
+  const c = doc.components.find((x) => x.id === ep.componentId);
+  const p = c ? COMPONENT_CATALOG[c.type]?.pins.find((x) => x.id === ep.pinId) : undefined;
+  return `${c?.label ?? ep.componentId} · ${p?.label ?? ep.pinId}`;
+};
+
+export function renderWireInspector(
+  titleEl: HTMLElement,
+  bodyEl: HTMLElement,
+  wire: WireSegment,
+  doc: CircuitDocument,
+  snap: SimulationSnapshot | null,
+  handlers: InspectorActionHandlers
+): void {
+  titleEl.textContent = `导线检查 · ${wire.id.toUpperCase()}`;
+  const kFrom = epKey(wire.from);
+  const kTo = epKey(wire.to);
+  const nodeId = snap?.endpointToNode.get(kFrom) ?? snap?.endpointToNode.get(kTo) ?? null;
+  const nodeV = nodeId !== null ? (snap?.nodeVoltages.get(nodeId) ?? 0) : null;
+
+  // Determine honestly whether branch current on THIS wire is uniquely identifiable!
+  const degreeOf = (k: string) => doc.wires.filter((w) => epKey(w.from) === k || epKey(w.to) === k).length;
+  const degFrom = degreeOf(kFrom);
+  const degTo = degreeOf(kTo);
+  const uniqueEnd: WireEndpoint | null =
+    degFrom === 1 && wire.from.kind === 'pin'
+      ? wire.from
+      : degTo === 1 && wire.to.kind === 'pin'
+        ? wire.to
+        : null;
+
+  let currentDisplay = '不可唯一确定（多支路汇流节点）';
+  let currentNote = '该导线两端均为多支路汇流节点（度 ≥ 2），仅凭理想导线等电位无法唯一拆分此段分流电流；请在目标支路串联万用表 DC A 挡或点击相邻串联元件查看电流。';
+  if (uniqueEnd && uniqueEnd.kind === 'pin' && uniqueEnd.componentId && uniqueEnd.pinId && snap) {
+    const rt = snap.components.get(uniqueEnd.componentId);
+    const iPin = rt?.pinCurrents?.[uniqueEnd.pinId] ?? rt?.current;
+    if (iPin !== undefined && Number.isFinite(iPin)) {
+      currentDisplay = `${(Math.abs(iPin) * 1000).toFixed(2)} mA`;
+      currentNote = `端点 ${epLabel(uniqueEnd, doc)} 仅由此单根导线引出，根据基尔霍夫电流定律（KCL）支路电流唯一确定。动画流速仅作教学方向示意。`;
+    }
+  }
+
+  // Gather all endpoints sharing this electrical node
+  const peers: string[] = [];
+  if (nodeId !== null && snap) {
+    for (const [k, n] of snap.endpointToNode) {
+      if (n !== nodeId) continue;
+      if (k.startsWith('pin:')) {
+        const [, cid, pid] = k.split(':');
+        peers.push(epLabel({ kind: 'pin', componentId: cid, pinId: pid }, doc));
+      }
+    }
+  }
+
+  const swatches = ['#ef4444', '#1e293b', '#38bdf8', '#22c55e', '#f59e0b', '#a855f7', '#cbd5e1'];
+  bodyEl.innerHTML = `
+    <div class="cl-insp-section">
+      <h4>电气节点与实时状态</h4>
+      <div class="cl-insp-kv-grid">
+        <div class="cl-insp-kv"><span>所属节点</span><strong>${nodeId === 0 ? 'GND (N0)' : nodeId !== null ? `N${nodeId}` : '悬空'}</strong></div>
+        <div class="cl-insp-kv"><span>节点对地电位</span><strong>${nodeV !== null ? `${nodeV >= 0 ? '+' : ''}${nodeV.toFixed(3)} V` : '—'}</strong></div>
+      </div>
+      <div class="cl-insp-kv" style="margin-top:4px">
+        <span>该段导线电流（KCL 严谨判定）</span>
+        <strong style="font-size:13.5px">${currentDisplay}</strong>
+      </div>
+      <p style="margin:4px 0 0;font-size:12px;color:var(--ind-text-2);line-height:1.5">${currentNote}</p>
+    </div>
+
+    <div class="cl-insp-section">
+      <h4>导线端点连接</h4>
+      <div style="font-size:12.5px;color:var(--ind-text-1)">起点：${epLabel(wire.from, doc)}</div>
+      <div style="font-size:12.5px;color:var(--ind-text-1)">终点：${epLabel(wire.to, doc)}</div>
+      ${peers.length > 0 ? `<div style="font-size:12px;color:var(--ind-text-2);margin-top:4px">同节点互连（${peers.length} 端子）：${peers.slice(0, 8).join('、')}</div>` : ''}
+    </div>
+
+    <div class="cl-insp-section">
+      <h4>绝缘皮颜色与操作</h4>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        ${swatches.map((hex) => `<button type="button" data-w-col="${hex}" style="width:22px;height:22px;border-radius:4px;border:2px solid ${wire.color === hex ? 'var(--ind-accent)' : 'var(--ind-border)'};background:${hex};cursor:pointer" title="更换导线颜色 ${hex}"></button>`).join('')}
+      </div>
+      <button type="button" class="action-btn danger" id="insp-del-wire" style="margin-top:6px">${icon('trash', 13)} 剪断并删除此导线 (Del)</button>
+    </div>
+  `;
+
+  bodyEl.querySelectorAll<HTMLButtonElement>('[data-w-col]').forEach((b) => {
+    b.addEventListener('click', () => handlers.onRecolorWire?.(wire.id, b.dataset.wCol!));
+  });
+  bodyEl.querySelector('#insp-del-wire')?.addEventListener('click', () => handlers.onDeleteWire?.(wire.id));
 }
 
 /**

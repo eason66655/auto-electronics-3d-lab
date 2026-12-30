@@ -22,6 +22,7 @@ interface RenderedWire {
 }
 
 export type EndpointResolver = (ep: WireEndpoint) => THREE.Vector3 | null;
+export type WireDisplayMode = 'flexible' | 'orthogonal' | 'translucent' | 'selected_net';
 
 /**
  * Renders 3D arched insulated jumper wires, live wire-drawing preview,
@@ -34,14 +35,14 @@ export class WireVisualManager {
   public readonly probeGroup = new THREE.Group();
 
   private readonly rendered = new Map<string, RenderedWire>();
-  private readonly convGeom = new THREE.ConeGeometry(0.066, 0.165, 10);
-  private readonly elecGeom = new THREE.SphereGeometry(0.056, 10, 10);
-  private readonly dupontBootGeom = new THREE.BoxGeometry(0.086, 0.2, 0.086);
-  private readonly dupontPinGeom = new THREE.CylinderGeometry(0.022, 0.022, 0.08, 8);
-  private readonly convMat = new THREE.MeshBasicMaterial({ color: 0xffe600, toneMapped: false });
+  private readonly convGeom = new THREE.ConeGeometry(0.048, 0.13, 10);
+  private readonly elecGeom = new THREE.SphereGeometry(0.040, 10, 10);
+  private readonly dupontBootGeom = new THREE.BoxGeometry(0.078, 0.175, 0.078);
+  private readonly dupontPinGeom = new THREE.CylinderGeometry(0.020, 0.020, 0.075, 8);
+  private readonly convMat = new THREE.MeshBasicMaterial({ color: 0xfacc15, toneMapped: false });
   private readonly elecMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, toneMapped: false });
-  private readonly dupontBootMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.48, metalness: 0.1 });
-  private readonly ferruleMat = new THREE.MeshStandardMaterial({ color: 0xe6be54, metalness: 0.92, roughness: 0.18 });
+  private readonly dupontBootMat = new THREE.MeshStandardMaterial({ color: 0x161b22, roughness: 0.56, metalness: 0.06 });
+  private readonly ferruleMat = new THREE.MeshStandardMaterial({ color: 0xe2bc59, metalness: 0.94, roughness: 0.18 });
   private readonly wireHitMat = new THREE.MeshBasicMaterial({
     transparent: true,
     opacity: 0,
@@ -49,9 +50,9 @@ export class WireVisualManager {
   });
   private readonly convGlowMat = new THREE.SpriteMaterial({
     map: getOpticalGlowTexture(),
-    color: 0xffae00,
+    color: 0xf59e0b,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.58,
     depthWrite: false,
     toneMapped: false,
   });
@@ -59,7 +60,7 @@ export class WireVisualManager {
     map: getOpticalGlowTexture(),
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.58,
     depthWrite: false,
     toneMapped: false,
   });
@@ -71,6 +72,8 @@ export class WireVisualManager {
   private readonly probeMeshes: Record<'dmmRed' | 'dmmBlack' | 'scopeCh1' | 'scopeCh2', THREE.Group>;
 
   private flowMode: CurrentFlowMode = 'conventional';
+  private displayMode: WireDisplayMode = 'flexible';
+  private activeNetFilterId: number | null = null;
   private voltageHeatmap = false;
   private analysisMode: AnalysisViewMode = 'normal';
   private acNodeMags: Map<number, number> | null = null;
@@ -133,6 +136,38 @@ export class WireVisualManager {
     return this.flowMode;
   }
 
+  public setDisplayMode(mode: WireDisplayMode): void {
+    this.displayMode = mode;
+    this.applyWireDisplayOpacity(null);
+  }
+
+  public getDisplayMode(): WireDisplayMode {
+    return this.displayMode;
+  }
+
+  public setActiveNetFilter(netId: number | null, snap: SimulationSnapshot | null): void {
+    this.activeNetFilterId = netId;
+    this.applyWireDisplayOpacity(snap);
+  }
+
+  private applyWireDisplayOpacity(snap: SimulationSnapshot | null): void {
+    for (const [id, rw] of this.rendered) {
+      let op = 1.0;
+      if (this.displayMode === 'translucent') {
+        op = id === this.selectedWireId ? 0.95 : 0.28;
+      } else if (this.displayMode === 'selected_net' && this.activeNetFilterId !== null && snap) {
+        const epKey = rw.wire.from.kind === 'hole'
+          ? `hole:${rw.wire.from.holeId}`
+          : `pin:${rw.wire.from.componentId}:${rw.wire.from.pinId}`;
+        const wNet = snap.endpointToNode.get(epKey) ?? -1;
+        op = wNet === this.activeNetFilterId || id === this.selectedWireId ? 1.0 : 0.12;
+      }
+      rw.tubeMat.transparent = op < 0.99;
+      rw.tubeMat.opacity = op;
+      rw.tubeMesh.castShadow = op > 0.5;
+    }
+  }
+
   public setVoltageHeatmap(enabled: boolean): void {
     this.voltageHeatmap = enabled;
     if (!enabled && this.analysisMode !== 'node_voltage' && this.analysisMode !== 'ac_small_signal') {
@@ -183,39 +218,75 @@ export class WireVisualManager {
     }
   }
 
-  /** Collision-aware multi-tier 3D DuPont jumper routing that clears tall bodies & separates crossing wires! */
+  /** Flexible gravity-draped silicone jumper (default) OR tidy orthogonal engineering routing! */
   private makeWireCurve(a: THREE.Vector3, b: THREE.Vector3, indexJitter = 0): THREE.CatmullRomCurve3 {
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const distXZ = Math.hypot(dx, dz);
-    // Longer wires arch higher over shorter jumpers & tall electrolytic caps/DIP ICs (5 vertical lanes)
-    const laneLift = 0.42 + (indexJitter % 5) * 0.082 + Math.min(0.28, distXZ * 0.032);
-    const topY = Math.max(a.y, b.y) + laneLift;
-    const latOffset = (((indexJitter % 3) - 1) * 0.065);
 
-    const pRiseA = new THREE.Vector3(a.x, topY, a.z);
-    const pRiseB = new THREE.Vector3(b.x, topY, b.z);
-
-    if (Math.abs(dx) < 0.22 || Math.abs(dz) < 0.22) {
-      const midX = (a.x + b.x) * 0.5 + (Math.abs(dx) < 0.22 ? latOffset : 0);
-      const midZ = (a.z + b.z) * 0.5 + (Math.abs(dz) < 0.22 ? latOffset : 0);
-      const mid = new THREE.Vector3(midX, topY + 0.1, midZ);
-      return new THREE.CatmullRomCurve3([a.clone(), pRiseA, mid, pRiseB, b.clone()], false, 'catmullrom', 0.25);
+    if (this.displayMode === 'orthogonal') {
+      const laneLift = 0.28 + (indexJitter % 5) * 0.055;
+      const topY = Math.max(a.y, b.y) + laneLift;
+      const latOffset = ((indexJitter % 3) - 1) * 0.06;
+      const pRiseA = new THREE.Vector3(a.x, topY, a.z);
+      const pRiseB = new THREE.Vector3(b.x, topY, b.z);
+      if (Math.abs(dx) < 0.22 || Math.abs(dz) < 0.22) {
+        const mid = new THREE.Vector3(
+          (a.x + b.x) * 0.5 + (Math.abs(dx) < 0.22 ? latOffset : 0),
+          topY + 0.04,
+          (a.z + b.z) * 0.5 + (Math.abs(dz) < 0.22 ? latOffset : 0)
+        );
+        return new THREE.CatmullRomCurve3([a.clone(), pRiseA, mid, pRiseB, b.clone()], false, 'catmullrom', 0.18);
+      }
+      const elbowX = (indexJitter % 2 === 0 ? b.x : a.x) + latOffset;
+      const elbowZ = (indexJitter % 2 === 0 ? a.z : b.z) - latOffset;
+      const corner = new THREE.Vector3(elbowX, topY, elbowZ);
+      return new THREE.CatmullRomCurve3(
+        [a.clone(), pRiseA, pRiseA.clone().lerp(corner, 0.82), corner, corner.clone().lerp(pRiseB, 0.18), pRiseB, b.clone()],
+        false,
+        'catmullrom',
+        0.16
+      );
     }
 
-    // Clean L-bend corner following breadboard X/Z grid lanes with slight lateral spread to avoid overlapping wires
-    const elbowX = (indexJitter % 2 === 0 ? b.x : a.x) + latOffset;
-    const elbowZ = (indexJitter % 2 === 0 ? a.z : b.z) - latOffset;
-    const corner = new THREE.Vector3(elbowX, topY, elbowZ);
-    const preCorner = pRiseA.clone().lerp(corner, 0.8);
-    const postCorner = corner.clone().lerp(pRiseB, 0.2);
+    // REALISTIC FLEXIBLE SILICONE JUMPER: emerges cleanly from DuPont ferrule, sweeps around & drapes onto ESD mat!
+    const exitA = new THREE.Vector3(a.x, a.y + 0.24, a.z);
+    const exitB = new THREE.Vector3(b.x, b.y + 0.24, b.z);
 
-    return new THREE.CatmullRomCurve3(
-      [a.clone(), pRiseA, preCorner, corner, postCorner, pRiseB, b.clone()],
-      false,
-      'catmullrom',
-      0.22
+    // Gentle perpendicular bow so wires skirt around component bodies rather than slicing straight through them
+    const len = Math.max(0.001, distXZ);
+    const nx = -dz / len;
+    const nz = dx / len;
+    const bowSign = indexJitter % 2 === 0 ? 1 : -1;
+    const bowMag = Math.min(0.65, 0.14 + distXZ * 0.08 + ((indexJitter % 4) * 0.055)) * bowSign;
+
+    // Short spans form a soft graceful arch; medium/long spans drape down naturally near mat surface (y ≈ 0.075..0.14)!
+    const matRestY = Math.max(0.068, Math.min(a.y, b.y) + 0.035 + (indexJitter % 4) * 0.022);
+    if (distXZ < 1.35) {
+      const mid = new THREE.Vector3(
+        (a.x + b.x) * 0.5 + nx * bowMag * 0.6,
+        Math.max(a.y, b.y) + 0.30 + (indexJitter % 3) * 0.04,
+        (a.z + b.z) * 0.5 + nz * bowMag * 0.6
+      );
+      return new THREE.CatmullRomCurve3([a.clone(), exitA, mid, exitB, b.clone()], false, 'catmullrom', 0.45);
+    }
+
+    const p1 = new THREE.Vector3(
+      THREE.MathUtils.lerp(a.x, b.x, 0.22) + nx * bowMag * 0.72,
+      THREE.MathUtils.lerp(exitA.y, matRestY, 0.65),
+      THREE.MathUtils.lerp(a.z, b.z, 0.22) + nz * bowMag * 0.72
     );
+    const pMid = new THREE.Vector3(
+      (a.x + b.x) * 0.5 + nx * bowMag,
+      matRestY,
+      (a.z + b.z) * 0.5 + nz * bowMag
+    );
+    const p2 = new THREE.Vector3(
+      THREE.MathUtils.lerp(a.x, b.x, 0.78) + nx * bowMag * 0.72,
+      THREE.MathUtils.lerp(exitB.y, matRestY, 0.65),
+      THREE.MathUtils.lerp(a.z, b.z, 0.78) + nz * bowMag * 0.72
+    );
+    return new THREE.CatmullRomCurve3([a.clone(), exitA, p1, pMid, p2, exitB, b.clone()], false, 'catmullrom', 0.48);
   }
 
   /** Rebuilds all 3D wire meshes to match current wires & component pin coordinates */
@@ -241,15 +312,15 @@ export class WireVisualManager {
 
       const tubeMat = new THREE.MeshStandardMaterial({
         color: new THREE.Color(wire.color),
-        roughness: 0.45,
-        metalness: 0.12,
+        roughness: 0.64,
+        metalness: 0.04,
       });
       if (wire.id === this.selectedWireId) {
-        tubeMat.emissive.setHex(0x38bdf8);
-        tubeMat.emissiveIntensity = 0.55;
+        tubeMat.emissive.setHex(0x56a8f5);
+        tubeMat.emissiveIntensity = 0.42;
       }
 
-      const tubeGeom = new THREE.TubeGeometry(curve, 32, 0.036, 10, false);
+      const tubeGeom = new THREE.TubeGeometry(curve, 34, 0.032, 10, false);
       const tubeMesh = new THREE.Mesh(tubeGeom, tubeMat);
       tubeMesh.castShadow = true;
       tubeMesh.userData.isWire = true;
@@ -274,13 +345,13 @@ export class WireVisualManager {
 
       this.wireGroup.add(group);
 
-      // Spawn glowing directional current chevrons & slower electron spheres with optical outer halos
+      // Spawn restrained directional current chevrons & slower opposite electron spheres (2 per wire, non-cluttered)
       const convBeads: THREE.Mesh[] = [];
       const elecBeads: THREE.Mesh[] = [];
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < 2; k++) {
         const cm = new THREE.Mesh(this.convGeom, this.convMat);
         const cGlow = new THREE.Sprite(this.convGlowMat);
-        cGlow.scale.set(0.28, 0.28, 1);
+        cGlow.scale.set(0.16, 0.16, 1);
         cm.add(cGlow);
         cm.visible = false;
         this.flowGroup.add(cm);
@@ -288,7 +359,7 @@ export class WireVisualManager {
 
         const em = new THREE.Mesh(this.elecGeom, this.elecMat);
         const eGlow = new THREE.Sprite(this.elecGlowMat);
-        eGlow.scale.set(0.26, 0.26, 1);
+        eGlow.scale.set(0.15, 0.15, 1);
         em.add(eGlow);
         em.visible = false;
         this.flowGroup.add(em);

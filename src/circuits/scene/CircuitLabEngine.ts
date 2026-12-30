@@ -24,9 +24,14 @@ import {
   CircuitMaterials,
   type BuiltComponentVisual,
 } from './ComponentMeshFactory';
-import { createRefinedEsdMatTexture, createWoodBenchTexture } from './circuitTextures';
+import {
+  createEsdMatBumpTexture,
+  createRefinedEsdMatTexture,
+  createWoodBenchTexture,
+  createWoodBumpTexture,
+} from './circuitTextures';
 import { CircuitEffectsManager } from './EffectsManager';
-import { WireVisualManager } from './WireVisualManager';
+import { WireVisualManager, type WireDisplayMode } from './WireVisualManager';
 import { StudioSceneController } from '../../ui/StudioSceneHelper';
 import { workspaceSettings } from '../../ui/WorkspaceSettings';
 
@@ -256,19 +261,31 @@ export class CircuitLabEngine {
     fill.position.set(6.5, 5.5, -4.5);
     this.scene.add(fill);
 
-    // Warm Natural Walnut/Oak Maker Studio Workbench Tabletop
+    // Warm Natural Walnut/Oak Maker Studio Workbench Tabletop with tactile grain bump
     const woodDesk = new THREE.Mesh(
       new THREE.BoxGeometry(26, 0.45, 16),
-      new THREE.MeshStandardMaterial({ map: createWoodBenchTexture(), roughness: 0.64, metalness: 0.04 })
+      new THREE.MeshStandardMaterial({
+        map: createWoodBenchTexture(),
+        bumpMap: createWoodBumpTexture(),
+        bumpScale: 0.014,
+        roughness: 0.72,
+        metalness: 0.03,
+      })
     );
     woodDesk.position.set(0, -0.34, 0);
     woodDesk.receiveShadow = true;
     this.scene.add(woodDesk);
 
-    // Tactile Teal-Emerald Silicone Soldering Mat resting cleanly on the wooden workbench!
+    // Tactile Matte ESD Silicone Soldering Mat with micro-pebble bump & cm/mm graduations
     const esdMat = new THREE.Mesh(
       new THREE.BoxGeometry(12.2, 0.1, 6.8),
-      new THREE.MeshStandardMaterial({ map: createRefinedEsdMatTexture(), roughness: 0.84, metalness: 0.03 })
+      new THREE.MeshStandardMaterial({
+        map: createRefinedEsdMatTexture(),
+        bumpMap: createEsdMatBumpTexture(),
+        bumpScale: 0.008,
+        roughness: 0.90,
+        metalness: 0.02,
+      })
     );
     esdMat.position.y = -0.05;
     esdMat.receiveShadow = true;
@@ -385,6 +402,37 @@ export class CircuitLabEngine {
 
   public setFlowMode(mode: CurrentFlowMode): void {
     this.wiresVisual.setFlowMode(mode);
+  }
+
+  public setWireDisplayMode(mode: WireDisplayMode): void {
+    this.wiresVisual.setDisplayMode(mode);
+    this.rebuildWires();
+  }
+
+  public getWireDisplayMode(): WireDisplayMode {
+    return this.wiresVisual.getDisplayMode();
+  }
+
+  public setSelectedNetHighlight(netId: number | null, snap: SimulationSnapshot | null): void {
+    this.wiresVisual.setActiveNetFilter(netId, snap);
+  }
+
+  public recolorWireExternal(wireId: string, colorHex: string): void {
+    const w = this.doc.wires.find((x) => x.id === wireId);
+    if (!w) return;
+    this.recordUndoSnapshot();
+    w.color = colorHex;
+    this.rebuildWires();
+    this.callbacks.onDocumentChanged();
+  }
+
+  public focusComponentIn3D(compId: string): void {
+    const vis = this.visuals.get(compId);
+    if (!vis) return;
+    const p = vis.root.position;
+    this.controls.target.set(p.x, 0.25, p.z);
+    this.camera.position.set(p.x + 1.8, 3.8, p.z + 3.4);
+    this.controls.update();
   }
 
   public setVoltageHeatmap(enabled: boolean): void {

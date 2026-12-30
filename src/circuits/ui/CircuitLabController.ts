@@ -39,7 +39,8 @@ import { Schematic2DEditor } from '../schematic/Schematic2DEditor';
 import { icon } from '../../ui/icons';
 import { attachPanelResizer } from '../../ui/PanelResizer';
 import { workspaceSettings } from '../../ui/WorkspaceSettings';
-import { renderCircuitRightInspector } from './CircuitInspectorRenderer';
+import { renderCircuitRightInspector, renderWireInspector } from './CircuitInspectorRenderer';
+import type { WireDisplayMode } from '../scene/WireVisualManager';
 import {
   exportExperimentReportPdf,
   exportMeasurementCsv,
@@ -762,6 +763,12 @@ export class CircuitLabController {
 
         <div class="dock-row">
           <button class="seg-btn wire-mode-btn" id="cl-btn-wire-mode" title="连线模式 (W)">${icon('wire', 11)} 连线</button>
+          <select id="cl-wire-style" title="3D 导线显示模式（柔性 / 规整 / 半透 / 仅选中回路）" style="height:26px;padding:0 6px;border-radius:4px;font-size:12px;border:1px solid var(--ind-border);background:var(--ind-bg-2);color:var(--ind-text-1)">
+            <option value="flexible" selected>柔性线</option>
+            <option value="orthogonal">规整线</option>
+            <option value="translucent">半透明</option>
+            <option value="selected_net">选中回路</option>
+          </select>
           <div class="wire-swatch-row" id="cl-wire-colors">${wireSwatches}</div>
         </div>
 
@@ -869,7 +876,45 @@ export class CircuitLabController {
       }
     }
     const comp = selId ? doc.components.find((c) => c.id === selId) ?? null : null;
+    const selWire = !comp && selWireId ? doc.wires.find((w) => w.id === selWireId) ?? null : null;
     const rt = comp ? this.lastSnap?.components.get(comp.id) : undefined;
+
+    // Sync selected_net highlight filter in 3D WireVisualManager
+    if (this.lastSnap) {
+      let activeNet: number | null = null;
+      if (selWire) {
+        const k = selWire.from.kind === 'hole' ? `hole:${selWire.from.holeId}` : `pin:${selWire.from.componentId}:${selWire.from.pinId}`;
+        activeNet = this.lastSnap.endpointToNode.get(k) ?? null;
+      } else if (comp) {
+        const firstPin = COMPONENT_CATALOG[comp.type]?.pins[0];
+        if (firstPin) activeNet = this.lastSnap.endpointToNode.get(`pin:${comp.id}:${firstPin.id}`) ?? null;
+      }
+      this.engine.setSelectedNetHighlight(activeNet, this.lastSnap);
+    }
+
+    if (selWire) {
+      renderWireInspector(this.rightInspTitleEl, this.rightInspBodyEl, selWire, doc, this.lastSnap, {
+        onParamChange: () => {},
+        onOpenKnowledge: (t) => this.knowledgeModal.open(t),
+        onInspectNode: () => {},
+        onRotate: () => {},
+        onDuplicate: () => {},
+        onDelete: () => {},
+        onReplace: () => {},
+        onOpenManual: () => this.winMgr.open('manual'),
+        onSwitchView2D: () => this.setViewMode(this.viewMode === '2d' ? '3d' : '2d'),
+        onRecolorWire: (wid, col) => {
+          this.engine.recolorWireExternal(wid, col);
+          this.refreshRightInspector();
+        },
+        onDeleteWire: (wid) => {
+          this.engine.deleteItemsExternal([], [wid]);
+          this.refreshRightInspector();
+        },
+      });
+      return;
+    }
+
     renderCircuitRightInspector(
       this.rightInspTitleEl,
       this.rightInspBodyEl,
@@ -2957,6 +3002,12 @@ export class CircuitLabController {
       hdrBadge?.classList.add('paused');
       if (hdrTxt) hdrTxt.textContent = '已停止';
     });
+    this.rootEl.querySelector<HTMLSelectElement>('#cl-wire-style')?.addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as WireDisplayMode;
+      this.engine.setWireDisplayMode(mode);
+      this.refreshRightInspector();
+    });
+
     this.rootEl.querySelector<HTMLSelectElement>('#cl-sim-speed')?.addEventListener('change', (e) => {
       this.simSpeed = Number((e.target as HTMLSelectElement).value) || 1.0;
     });

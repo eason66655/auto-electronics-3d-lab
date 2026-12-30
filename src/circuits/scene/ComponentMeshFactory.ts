@@ -1075,26 +1075,29 @@ export function buildComponentVisual(
       ledDie.position.set(0.0, 0.48, 0);
       bodyGroup.add(ledDie);
 
-      // High-contrast glossy tinted epoxy dome (no transmission washout -> vivid OFF dark glass vs blazing ON!)
+      // High-contrast translucent epoxy dome with flat cathode bevel marker
       const lensMat = new THREE.MeshPhysicalMaterial({
         color: col.offBase,
         emissive: col.emissive,
         emissiveIntensity: 0,
-        roughness: 0.1,
+        roughness: 0.12,
         metalness: 0.02,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.06,
+        clearcoatRoughness: 0.08,
         transparent: true,
-        opacity: 0.86,
+        opacity: 0.78,
       });
 
       const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.225, 0.225, 0.065, 28), lensMat);
       flange.position.y = 0.28;
+      // Authentic cathode flat-bevel polarization marker on LED rim
+      const cathodeFlat = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.068, 0.18), mats.icBlack);
+      cathodeFlat.position.set(0.215, 0.28, 0);
       const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.195, 0.195, 0.26, 28), lensMat);
       barrel.position.y = 0.44;
       const dome = new THREE.Mesh(new THREE.SphereGeometry(0.195, 28, 18, 0, Math.PI * 2, 0, Math.PI / 2), lensMat);
       dome.position.y = 0.57;
-      bodyGroup.add(flange, barrel, dome);
+      bodyGroup.add(flange, cathodeFlat, barrel, dome);
 
       // Layer 1: Normal-blended saturated color aura (pops dramatically EVEN over bright white breadboard!)
       const colorAuraMat = new THREE.SpriteMaterial({
@@ -1150,26 +1153,26 @@ export function buildComponentVisual(
 
         lensMat.color.setHex(isOn ? (over ? 0xffaa88 : lc.onBase) : lc.offBase);
         lensMat.emissive.setHex(over ? 0xff4411 : lc.emissive);
-        lensMat.emissiveIntensity = isOn ? 0.9 + Math.min(4.8, bright * 3.8) : 0;
+        lensMat.emissiveIntensity = isOn ? 0.55 + Math.min(1.65, bright * 1.45) : 0;
 
         dieMat.color.setHex(isOn ? (over ? 0xffffff : lc.core) : lc.offBase);
-        ledDie.scale.setScalar(isOn ? 1.15 + Math.min(0.85, bright * 0.65) : 0.75);
+        ledDie.scale.setScalar(isOn ? 1.08 + Math.min(0.45, bright * 0.38) : 0.78);
 
         colorAuraMat.color.setHex(over ? 0xff3b11 : lc.emissive);
-        colorAuraMat.opacity = isOn ? Math.min(0.82, 0.28 + bright * 0.52) : 0;
-        const sOuter = 1.25 + Math.min(1.25, bright * 0.95);
+        colorAuraMat.opacity = isOn ? Math.min(0.36, 0.12 + bright * 0.24) : 0;
+        const sOuter = 0.68 + Math.min(0.42, bright * 0.35);
         colorAura.scale.set(sOuter, sOuter, 1);
 
         coreFlareMat.color.setHex(over ? 0xffffff : lc.core);
-        coreFlareMat.opacity = isOn ? Math.min(0.95, 0.35 + bright * 0.6) : 0;
-        const sInner = 0.65 + Math.min(0.75, bright * 0.55);
+        coreFlareMat.opacity = isOn ? Math.min(0.48, 0.16 + bright * 0.32) : 0;
+        const sInner = 0.38 + Math.min(0.28, bright * 0.24);
         coreFlare.scale.set(sInner, sInner, 1);
 
         spillMat.color.setHex(over ? 0xff3300 : lc.emissive);
-        spillMat.opacity = isOn ? Math.min(0.65, 0.2 + bright * 0.42) : 0;
+        spillMat.opacity = isOn ? Math.min(0.28, 0.08 + bright * 0.20) : 0;
 
         ledLight.color.setHex(over ? 0xff5522 : lc.emissive);
-        ledLight.intensity = isOn ? Math.min(8.0, 1.4 + bright * 5.2) : 0;
+        ledLight.intensity = isOn ? Math.min(2.6, 0.6 + bright * 1.8) : 0;
       };
       break;
     }
