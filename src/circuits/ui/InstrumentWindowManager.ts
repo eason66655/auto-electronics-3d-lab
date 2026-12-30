@@ -274,27 +274,27 @@ export class InstrumentWindowManager {
     }
 
     const baseTargetX = m.spec.align === 'right' ? maxX : Math.min(maxX, Math.max(minX, m.spec.defaultLeft));
+    const estH = Math.max(150, m.winEl.offsetHeight || 220);
     let targetX = baseTargetX;
-    let targetY = Math.min(Math.max(48, hostH - 360), m.spec.defaultTop);
+    let targetY = Math.min(Math.max(48, hostH - estH - 56), m.spec.defaultTop);
 
     const collides = (x: number, y: number) =>
-      openRects.some((o) => x < o.r - 12 && x + w > o.l + 12 && y < o.b - 12 && y + 260 > o.t + 12);
+      openRects.some((o) => x < o.r - 4 && x + w > o.l + 4 && y < o.b - 4 && y + estH > o.t + 4);
 
     if (collides(targetX, targetY)) {
-      // Try side-by-side slots across the unobstructed middle zone first!
-      const sameSide = openRects.filter((o) => o.align === m.spec.align);
       const candidates: [number, number][] = [];
-      for (const o of sameSide) {
-        candidates.push([Math.round(o.r + 12), 48]);
-        candidates.push([Math.round(o.l - w - 12), 48]);
-        candidates.push([Math.round(o.r + 12), Math.min(Math.max(48, hostH - 320), Math.round(o.t + 40))]);
+      for (const o of openRects) {
+        candidates.push([Math.round(o.r + 8), 48]);
+        candidates.push([Math.round(o.l - w - 8), 48]);
+        candidates.push([Math.round(o.l), Math.round(o.b + 8)]);
+        candidates.push([Math.round(o.r + 8), Math.round(o.b - estH)]);
       }
       candidates.push([Math.round((minX + maxX) * 0.5), 48]);
-      candidates.push([Math.round((minX + maxX) * 0.5), Math.max(48, hostH - 360)]);
+      candidates.push([Math.round((minX + maxX) * 0.5), Math.max(48, Math.round(hostH - estH - 58))]);
 
       let placed = false;
       for (const [cx, cy] of candidates) {
-        if (cx >= minX && cx <= maxX && !collides(cx, cy)) {
+        if (cx >= minX && cx <= maxX && cy >= 44 && cy + estH <= hostH - 48 && !collides(cx, cy)) {
           targetX = cx;
           targetY = cy;
           placed = true;
@@ -302,10 +302,9 @@ export class InstrumentWindowManager {
         }
       }
       if (!placed) {
-        // Fallback: clean diagonal cascade step that keeps titlebar & readout unobstructed
         const k = openRects.length;
         targetX = Math.max(minX, Math.min(maxX, baseTargetX + (m.spec.align === 'right' ? -k * 36 : k * 36)));
-        targetY = Math.min(Math.max(48, hostH - 340), 48 + k * 42);
+        targetY = Math.min(Math.max(48, hostH - estH - 56), 48 + k * 42);
       }
     }
 
