@@ -47,6 +47,7 @@ import {
   type MeasurementRecordRow,
 } from './ExperimentReportExporter';
 import { InstrumentWindowManager } from './InstrumentWindowManager';
+import { RotaryKnob } from './RotaryKnob';
 import {
   CircuitLabEngine,
   type ProbeTargetSlot,
@@ -118,6 +119,16 @@ export class CircuitLabController {
   private readonly profileModal: LearningProfileModal;
   private readonly winMgr: InstrumentWindowManager;
   private readonly schematic2d: Schematic2DEditor;
+
+  // V3.2 Hardware Rotary Knobs (2-way synced with DSO / DMM state)
+  private dmmModeKnob?: RotaryKnob<MultimeterMode>;
+  private scopeTbKnob?: RotaryKnob<number>;
+  private scopeV1Knob?: RotaryKnob<number>;
+  private scopeV2Knob?: RotaryKnob<number>;
+  private scopeO1Knob?: RotaryKnob<number>;
+  private scopeO2Knob?: RotaryKnob<number>;
+  private scopeOhKnob?: RotaryKnob<number>;
+  private scopeTrigKnob?: RotaryKnob<number>;
 
   private teachingMode: TeachingMode = 'study';
   private viewMode: '3d' | '2d' = '3d';
@@ -321,9 +332,13 @@ export class CircuitLabController {
       },
     });
 
-    // V3.1 Multi-Window Draggable/Resizable Instruments + 2D Schematic Editor + Resizable Panels
-    this.winMgr = new InstrumentWindowManager(this.rootEl);
+    // V3.2 Multi-Window Draggable/Resizable Instruments + 2D Schematic Editor + Resizable Panels
+    this.winMgr = new InstrumentWindowManager(this.rootEl, () => {
+      this.syncLauncherActiveStates();
+      if (this.viewMode === '2d') this.schematic2d?.scheduleFitToContent();
+    });
     this.mountFloatingToolWindows();
+    this.mountHardwareKnobs();
 
     this.schematic2d = new Schematic2DEditor(viewport, {
       getDocument: () => this.engine.getDocument(),
@@ -523,6 +538,7 @@ export class CircuitLabController {
         <button class="inst-pill" data-open-tool="scope">${icon('oscilloscope', 12)} 示波器</button>
         <button class="inst-pill" data-open-tool="psu">${icon('powerSupply', 12)} 稳压电源</button>
         <button class="inst-pill" data-open-tool="gen">${icon('signalGen', 12)} 信号源</button>
+        <button class="inst-pill hidden" id="cl-btn-close-all-inst" title="一键关闭全部浮动仪器窗口">${icon('x', 11)} 关仪器</button>
         <div class="hdr-divider"></div>
         <button class="inst-pill" data-open-tool="diag">${icon('alertTriangle', 12)} 诊断 <span class="diag-mini-badge hidden" id="cl-diag-count">0</span></button>
         <button class="inst-pill" data-open-tool="analysis">${icon('activity', 12)} 分析</button>
@@ -535,9 +551,13 @@ export class CircuitLabController {
 
       <!-- FLOATING WINDOW CONTENT TEMPLATES (Mounted dynamically into draggable InstrumentWindowManager) -->
       <div class="cl-floating-tool hidden" id="cl-floating-tool">
-        <!-- 1. Upgraded Industrial DMM (LCD + Rotary Mode + 4 Banana Jacks + Diode Mode + Auto/Manual Range + 500mA Fuse) -->
+        <!-- 1. V3.2 Realistic Industrial Handheld DMM (Protective Holster + Backlit LCD + Rotary Selector Dial + 4 Shrouded Banana Jacks) -->
         <section class="tool-sheet" data-tool-sheet="dmm">
-          <div class="dmm-realistic-face">
+          <div class="dmm-realistic-face dmm-hw-holster">
+            <div class="dmm-hw-brand-bar">
+              <span class="dmm-hw-model">AL-87V TRUE RMS</span>
+              <span class="dmm-hw-cat">CAT III 600V</span>
+            </div>
             <div class="dmm-lcd">
               <div class="dmm-top-bar">
                 <span id="cl-dmm-range-badge">AUTO RANGE</span>
@@ -546,11 +566,11 @@ export class CircuitLabController {
               <div class="dmm-value" id="cl-dmm-readout">0.00 V</div>
               <div class="dmm-sub" id="cl-dmm-sub">挂载红 (+) / 黑 (-) 表笔实时测量</div>
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">
+            <div class="dmm-func-strip">
               <span class="inst-beep hidden" id="cl-dmm-beep">导通 BEEP</span>
               <div style="display:flex;gap:4px;margin-left:auto">
                 <button type="button" class="seg-btn active" id="cl-dmm-auto-range" title="切换自动 / 手动量程">自动量程</button>
-                <select id="cl-dmm-man-range" class="hidden" style="font-family:var(--font-mono);font-size:10.5px;padding:2px 4px;border-radius:4px">
+                <select id="cl-dmm-man-range" class="hidden" style="font-family:var(--font-mono);font-size:11px;padding:2px 4px;border-radius:4px">
                   <option value="2">2 V / 2 kΩ</option>
                   <option value="20" selected>20 V / 20 kΩ</option>
                   <option value="200">200 V / 200 kΩ</option>
@@ -559,7 +579,8 @@ export class CircuitLabController {
             </div>
             <div class="dmm-warn-strip hidden" id="cl-dmm-warn"></div>
             <button class="action-btn danger hidden" id="cl-dmm-reset-fuse" style="width:100%">${icon('wrench', 12)} 更换 500mA 内部陶瓷保险丝</button>
-            <div class="mini-seg cl-full-seg" id="cl-dmm-modes">
+            <div class="dmm-rotary-deck" id="cl-dmm-rotary-mount"></div>
+            <div class="mini-seg cl-full-seg dmm-mode-buttons" id="cl-dmm-modes">
               <button class="seg-btn active" data-dmm-mode="dcv">DC V</button>
               <button class="seg-btn" data-dmm-mode="acv">AC V</button>
               <button class="seg-btn" data-dmm-mode="dca">DC A</button>
@@ -567,7 +588,7 @@ export class CircuitLabController {
               <button class="seg-btn" data-dmm-mode="diode">▶| 管压</button>
               <button class="seg-btn" data-dmm-mode="continuity">通断</button>
             </div>
-            <div class="dmm-jacks-row" id="cl-dmm-jacks" title="点击切换红表笔插孔（验证 10A/mA/VΩ 正确插孔）">
+            <div class="dmm-jacks-row" id="cl-dmm-jacks" title="点击切换红表笔香蕉插孔（验证 10A/mA/VΩ 正确插孔）">
               <button type="button" class="dmm-jack jack-red" data-dmm-jack="10a"><span class="dmm-jack-hole"></span><span>10A MAX</span></button>
               <button type="button" class="dmm-jack jack-red" data-dmm-jack="ma"><span class="dmm-jack-hole"></span><span>mA (500)</span></button>
               <button type="button" class="dmm-jack jack-com active-jack" data-dmm-jack="com"><span class="dmm-jack-hole"></span><span>COM (−)</span></button>
@@ -582,86 +603,134 @@ export class CircuitLabController {
           </div>
         </section>
 
-        <!-- 2. Upgraded Dual-Channel DSO (V-Pos, H-Pos, Trig Source/Slope/Level, Auto-Measure, Cursors, History) -->
+        <!-- 2. V3.2 Realistic Dual-Channel Bench DSO (Recessed TFT + Hardware Rotary Knob Bay + BNC Connector Strip + Compact Mode) -->
         <section class="tool-sheet" data-tool-sheet="scope">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:4px">
-            <div class="dock-row">
-              <button class="seg-btn active" id="cl-scope-run">RUN</button>
-              <button class="seg-btn" id="cl-scope-snap" title="保存当前波形至历史">${icon('camera', 12)} 存历史</button>
-              <button class="seg-btn" id="cl-scope-cursor-btn" title="开启 T1/T2 与 V1/V2 游标">游标</button>
+          <div class="dso-chassis">
+            <div class="dso-screen-col">
+              <div class="dso-top-keys">
+                <div class="dock-row">
+                  <button class="seg-btn active" id="cl-scope-run">RUN</button>
+                  <button class="seg-btn" id="cl-scope-snap" title="保存当前波形至历史">${icon('camera', 12)} 存历史</button>
+                  <button class="seg-btn" id="cl-scope-cursor-btn" title="开启 T1/T2 与 V1/V2 游标">游标</button>
+                  <button class="seg-btn active dso-ch1-btn" id="cl-scope-ch1-on" title="开关 CH1 通道显示">CH1</button>
+                  <button class="seg-btn active dso-ch2-btn" id="cl-scope-ch2-on" title="开关 CH2 通道显示">CH2</button>
+                </div>
+                <div class="dock-row">
+                  <button class="action-btn" id="cl-scope-clear">清屏</button>
+                </div>
+              </div>
+              <div class="scope-bezel dso-crt-frame">
+                <canvas id="cl-scope-canvas" width="368" height="186"></canvas>
+              </div>
+              <div class="scope-stats" id="cl-scope-stats">CH1: 未接入 · CH2: 未接入</div>
+              <div class="scope-auto-grid" id="cl-scope-auto-grid"></div>
+              <div class="scope-cursor-box hidden" id="cl-scope-cursor-box">
+                <div class="scope-cur-readout" id="cl-scope-cur-readout">Δt = -- ms · 1/Δt = -- Hz · ΔV = -- V</div>
+                <div class="scope-cur-sliders">
+                  <label>T1<input type="range" id="cl-cur-t1" min="0.05" max="0.95" step="0.01" value="0.25" /></label>
+                  <label>T2<input type="range" id="cl-cur-t2" min="0.05" max="0.95" step="0.01" value="0.65" /></label>
+                  <label>V1<input type="range" id="cl-cur-v1" min="0.06" max="0.94" step="0.01" value="0.30" /></label>
+                  <label>V2<input type="range" id="cl-cur-v2" min="0.06" max="0.94" step="0.01" value="0.70" /></label>
+                </div>
+              </div>
+              <!-- Compact-Mode Selectors & Sliders (always 2-way synced with Hardware Knobs!) -->
+              <div class="dso-compact-controls">
+                <div class="inst-grid-3">
+                  <label>时基
+                    <select id="cl-scope-tb">
+                      <option value="2">2 ms/div</option>
+                      <option value="5">5 ms/div</option>
+                      <option value="20">20 ms/div</option>
+                      <option value="50">50 ms/div</option>
+                      <option value="100" selected>100 ms/div</option>
+                      <option value="200">200 ms/div</option>
+                      <option value="500">500 ms/div</option>
+                    </select>
+                  </label>
+                  <label>CH1 垂直档
+                    <select id="cl-scope-v1">
+                      <option value="0.1">0.1 V/div</option>
+                      <option value="0.5">0.5 V/div</option>
+                      <option value="1">1 V/div</option>
+                      <option value="2">2 V/div</option>
+                      <option value="5" selected>5 V/div</option>
+                      <option value="10">10 V/div</option>
+                    </select>
+                  </label>
+                  <label>CH2 垂直档
+                    <select id="cl-scope-v2">
+                      <option value="0.1">0.1 V/div</option>
+                      <option value="0.5">0.5 V/div</option>
+                      <option value="1">1 V/div</option>
+                      <option value="2">2 V/div</option>
+                      <option value="5" selected>5 V/div</option>
+                      <option value="10">10 V/div</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="inst-grid-3 scope-ch-knobs">
+                  <label>CH1 垂移 <span id="cl-scope-o1-lbl">0.0</span>
+                    <input type="range" id="cl-scope-o1" min="-3" max="3" step="0.2" value="0" />
+                  </label>
+                  <label>CH2 垂移 <span id="cl-scope-o2-lbl">0.0</span>
+                    <input type="range" id="cl-scope-o2" min="-3" max="3" step="0.2" value="0" />
+                  </label>
+                  <label>水平位移 <span id="cl-scope-oh-lbl">0.0</span>
+                    <input type="range" id="cl-scope-oh" min="-4" max="4" step="0.2" value="0" />
+                  </label>
+                </div>
+                <div class="scope-trig-row">
+                  <span class="trig-lbl">触发电平 <b id="cl-trig-lbl">0.5V</b></span>
+                  <input type="range" id="cl-trig-lvl" min="-8" max="10" step="0.1" value="0.5" />
+                </div>
+              </div>
+              <!-- Physical Recessed BNC Input Jacks Strip -->
+              <div class="dso-bnc-strip">
+                <button type="button" class="dso-bnc-jack ch1" data-place-probe="scopeCh1" title="点击将 CH1 黄色示波器探针接入电路节点">
+                  <span class="bnc-ring"><i></i></span>
+                  <span class="bnc-txt"><strong>CH1</strong><small>1MΩ 15pF</small></span>
+                </button>
+                <button type="button" class="dso-bnc-jack ch2" data-place-probe="scopeCh2" title="点击将 CH2 青色示波器探针接入电路节点">
+                  <span class="bnc-ring"><i></i></span>
+                  <span class="bnc-txt"><strong>CH2</strong><small>1MΩ 15pF</small></span>
+                </button>
+                <div class="dso-trig-keys">
+                  <button class="seg-btn active" id="cl-trig-on" title="边沿触发锁定">触发ON</button>
+                  <button class="seg-btn" id="cl-trig-src" title="切换触发源 CH1 / CH2">CH1</button>
+                  <button class="seg-btn" id="cl-trig-slope" title="上升沿/下降沿">↑上升</button>
+                </div>
+              </div>
+              <div class="scope-hist-bar hidden" id="cl-scope-hist"></div>
             </div>
-            <div class="dock-row">
-              <button class="action-btn probe-ch1" data-place-probe="scopeCh1"><i class="jack-dot ylw"></i>CH1</button>
-              <button class="action-btn probe-ch2" data-place-probe="scopeCh2"><i class="jack-dot cyn"></i>CH2</button>
-              <button class="action-btn" id="cl-scope-clear">清屏</button>
+
+            <!-- Right Hardware Rotary Knob Bay (Visible in Realistic Mode, collapsed cleanly in Compact Mode) -->
+            <div class="dso-knob-bay">
+              <div class="dso-zone">
+                <div class="dso-zone-head">VERTICAL · 垂直</div>
+                <div class="dso-knob-pair">
+                  <div id="cl-dso-knob-v1"></div>
+                  <div id="cl-dso-knob-o1"></div>
+                </div>
+                <div class="dso-knob-pair">
+                  <div id="cl-dso-knob-v2"></div>
+                  <div id="cl-dso-knob-o2"></div>
+                </div>
+              </div>
+              <div class="dso-zone">
+                <div class="dso-zone-head">HORIZONTAL · 水平</div>
+                <div class="dso-knob-pair">
+                  <div id="cl-dso-knob-tb"></div>
+                  <div id="cl-dso-knob-oh"></div>
+                </div>
+              </div>
+              <div class="dso-zone">
+                <div class="dso-zone-head">TRIGGER · 触发</div>
+                <div class="dso-knob-single">
+                  <div id="cl-dso-knob-trig"></div>
+                </div>
+              </div>
             </div>
           </div>
-          <div class="scope-bezel">
-            <canvas id="cl-scope-canvas" width="340" height="164"></canvas>
-          </div>
-          <div class="scope-stats" id="cl-scope-stats">CH1: 未接入 · CH2: 未接入</div>
-          <div class="scope-auto-grid" id="cl-scope-auto-grid"></div>
-          <div class="scope-cursor-box hidden" id="cl-scope-cursor-box">
-            <div class="scope-cur-readout" id="cl-scope-cur-readout">Δt = -- ms · 1/Δt = -- Hz · ΔV = -- V</div>
-            <div class="scope-cur-sliders">
-              <label>T1<input type="range" id="cl-cur-t1" min="0.05" max="0.95" step="0.01" value="0.25" /></label>
-              <label>T2<input type="range" id="cl-cur-t2" min="0.05" max="0.95" step="0.01" value="0.65" /></label>
-              <label>V1<input type="range" id="cl-cur-v1" min="0.06" max="0.94" step="0.01" value="0.30" /></label>
-              <label>V2<input type="range" id="cl-cur-v2" min="0.06" max="0.94" step="0.01" value="0.70" /></label>
-            </div>
-          </div>
-          <div class="inst-grid-3">
-            <label>时基
-              <select id="cl-scope-tb">
-                <option value="2">2 ms/div</option>
-                <option value="5">5 ms/div</option>
-                <option value="20">20 ms/div</option>
-                <option value="50">50 ms/div</option>
-                <option value="100" selected>100 ms/div</option>
-                <option value="200">200 ms/div</option>
-                <option value="500">500 ms/div</option>
-              </select>
-            </label>
-            <label>CH1 垂直档
-              <select id="cl-scope-v1">
-                <option value="0.1">0.1 V/div</option>
-                <option value="0.5">0.5 V/div</option>
-                <option value="1">1 V/div</option>
-                <option value="2">2 V/div</option>
-                <option value="5" selected>5 V/div</option>
-                <option value="10">10 V/div</option>
-              </select>
-            </label>
-            <label>CH2 垂直档
-              <select id="cl-scope-v2">
-                <option value="0.1">0.1 V/div</option>
-                <option value="0.5">0.5 V/div</option>
-                <option value="1">1 V/div</option>
-                <option value="2">2 V/div</option>
-                <option value="5" selected>5 V/div</option>
-                <option value="10">10 V/div</option>
-              </select>
-            </label>
-          </div>
-          <div class="inst-grid-3 scope-ch-knobs">
-            <label>CH1 垂移 <span id="cl-scope-o1-lbl">0.0</span>
-              <input type="range" id="cl-scope-o1" min="-3" max="3" step="0.2" value="0" />
-            </label>
-            <label>CH2 垂移 <span id="cl-scope-o2-lbl">0.0</span>
-              <input type="range" id="cl-scope-o2" min="-3" max="3" step="0.2" value="0" />
-            </label>
-            <label>水平位移 <span id="cl-scope-oh-lbl">0.0</span>
-              <input type="range" id="cl-scope-oh" min="-4" max="4" step="0.2" value="0" />
-            </label>
-          </div>
-          <div class="scope-trig-row">
-            <button class="seg-btn active" id="cl-trig-on" title="边沿触发锁定">触发ON</button>
-            <button class="seg-btn" id="cl-trig-src" title="切换触发源 CH1 / CH2">CH1</button>
-            <button class="seg-btn" id="cl-trig-slope" title="上升沿/下降沿">↑上升</button>
-            <span class="trig-lbl">电平 <b id="cl-trig-lbl">0.5V</b></span>
-            <input type="range" id="cl-trig-lvl" min="-8" max="10" step="0.1" value="0.5" />
-          </div>
-          <div class="scope-hist-bar hidden" id="cl-scope-hist"></div>
         </section>
 
         <!-- 3. Adjustable DC PSU -->
@@ -813,15 +882,15 @@ export class CircuitLabController {
 
   private mountFloatingToolWindows(): void {
     const specs: { id: FloatingToolId; title: string; sub?: string; x: number; y: number; w: number; align?: 'left' | 'right'; compact?: boolean }[] = [
-      { id: 'dmm', title: '数字万用表', sub: 'DMM', x: 266, y: 46, w: 300, align: 'left', compact: true },
-      { id: 'scope', title: '双通道示波器', sub: '2CH DSO', x: 740, y: 46, w: 374, align: 'right', compact: true },
-      { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 266, y: 380, w: 296, align: 'left', compact: true },
-      { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 740, y: 380, w: 312, align: 'right', compact: true },
-      { id: 'diag', title: '实时电路诊断', x: 266, y: 46, w: 344, align: 'left' },
-      { id: 'manual', title: '实验指导手册与误差对照', x: 266, y: 46, w: 388, align: 'left' },
-      { id: 'analysis', title: '可视化电路分析与节点 KCL', x: 266, y: 46, w: 386, align: 'left' },
-      { id: 'free', title: '自由实验工作台方案库', x: 266, y: 46, w: 356, align: 'left' },
-      { id: 'exam', title: '随机实训考核试卷', x: 266, y: 46, w: 400, align: 'left' },
+      { id: 'dmm', title: '数字万用表', sub: 'AL-87V DMM', x: 266, y: 48, w: 304, align: 'left', compact: true },
+      { id: 'scope', title: '双通道数字示波器', sub: 'DSO-2100', x: 740, y: 48, w: 544, align: 'right', compact: true },
+      { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 266, y: 392, w: 296, align: 'left', compact: true },
+      { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 740, y: 392, w: 312, align: 'right', compact: true },
+      { id: 'diag', title: '实时电路诊断', x: 266, y: 48, w: 356, align: 'left' },
+      { id: 'manual', title: '实验指导手册与误差对照', x: 266, y: 48, w: 436, align: 'left' },
+      { id: 'analysis', title: '可视化电路分析与节点 KCL', x: 266, y: 48, w: 396, align: 'left' },
+      { id: 'free', title: '自由实验工作台方案库', x: 266, y: 48, w: 356, align: 'left' },
+      { id: 'exam', title: '随机实训考核试卷', x: 266, y: 48, w: 408, align: 'left' },
     ];
     for (const sp of specs) {
       const sheet = this.rootEl.querySelector<HTMLElement>(`[data-tool-sheet="${sp.id}"]`);
@@ -845,11 +914,193 @@ export class CircuitLabController {
     }
   }
 
+  private mountHardwareKnobs(): void {
+    const detent = () => this.audio.playSwitchClick(true);
+
+    // 1. DMM 6-Position Mechanical Rotary Selector Dial
+    const dmmMount = this.rootEl.querySelector<HTMLElement>('#cl-dmm-rotary-mount');
+    if (dmmMount) {
+      this.dmmModeKnob = new RotaryKnob<MultimeterMode>({
+        label: '量程功能旋钮',
+        accent: '#E5A54B',
+        size: 62,
+        steps: [
+          { value: 'dcv', label: 'DC V 直流电压' },
+          { value: 'acv', label: 'AC V 交流电压' },
+          { value: 'dca', label: 'DC mA 电流' },
+          { value: 'ohm', label: 'Ω 电阻' },
+          { value: 'diode', label: '▶| 二极管' },
+          { value: 'continuity', label: '🔊 蜂鸣通断' },
+        ],
+        initialValue: this.dmm.mode,
+        onChange: (mode) => this.setDmmMode(mode),
+        onDetentClick: detent,
+      });
+      dmmMount.appendChild(this.dmmModeKnob.el);
+    }
+
+    // 2. DSO Hardware Rotary Knobs (Vertical CH1/CH2, Horizontal Timebase/Pos, Trigger Level)
+    const vSteps = [
+      { value: 0.1, label: '0.1V' },
+      { value: 0.5, label: '0.5V' },
+      { value: 1, label: '1V' },
+      { value: 2, label: '2V' },
+      { value: 5, label: '5V' },
+      { value: 10, label: '10V' },
+    ];
+    const tbSteps = [
+      { value: 2, label: '2ms' },
+      { value: 5, label: '5ms' },
+      { value: 20, label: '20ms' },
+      { value: 50, label: '50ms' },
+      { value: 100, label: '100ms' },
+      { value: 200, label: '200ms' },
+      { value: 500, label: '500ms' },
+    ];
+
+    const mount = (id: string, el: HTMLElement) => {
+      const host = this.rootEl.querySelector<HTMLElement>(id);
+      if (host) host.appendChild(el);
+    };
+
+    this.scopeV1Knob = new RotaryKnob<number>({
+      label: 'CH1 V/div',
+      accent: '#facc15',
+      size: 40,
+      steps: vSteps,
+      initialValue: this.scopeCfg.ch1VPerDiv,
+      onChange: (v) => {
+        this.scopeCfg.ch1VPerDiv = v;
+        const sel = this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v1');
+        if (sel) sel.value = String(v);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+      onDetentClick: detent,
+    });
+    mount('#cl-dso-knob-v1', this.scopeV1Knob.el);
+
+    this.scopeO1Knob = new RotaryKnob<number>({
+      label: 'CH1 POS',
+      accent: '#facc15',
+      size: 36,
+      min: -3,
+      max: 3,
+      step: 0.2,
+      initialValue: this.scopeCfg.ch1OffsetDiv ?? 0,
+      formatValue: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}d`,
+      onChange: (v) => {
+        this.scopeCfg.ch1OffsetDiv = v;
+        const inp = this.rootEl.querySelector<HTMLInputElement>('#cl-scope-o1');
+        const lbl = this.rootEl.querySelector('#cl-scope-o1-lbl');
+        if (inp) inp.value = String(v);
+        if (lbl) lbl.textContent = v.toFixed(1);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+    });
+    mount('#cl-dso-knob-o1', this.scopeO1Knob.el);
+
+    this.scopeV2Knob = new RotaryKnob<number>({
+      label: 'CH2 V/div',
+      accent: '#22d3ee',
+      size: 40,
+      steps: vSteps,
+      initialValue: this.scopeCfg.ch2VPerDiv,
+      onChange: (v) => {
+        this.scopeCfg.ch2VPerDiv = v;
+        const sel = this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v2');
+        if (sel) sel.value = String(v);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+      onDetentClick: detent,
+    });
+    mount('#cl-dso-knob-v2', this.scopeV2Knob.el);
+
+    this.scopeO2Knob = new RotaryKnob<number>({
+      label: 'CH2 POS',
+      accent: '#22d3ee',
+      size: 36,
+      min: -3,
+      max: 3,
+      step: 0.2,
+      initialValue: this.scopeCfg.ch2OffsetDiv ?? 0,
+      formatValue: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}d`,
+      onChange: (v) => {
+        this.scopeCfg.ch2OffsetDiv = v;
+        const inp = this.rootEl.querySelector<HTMLInputElement>('#cl-scope-o2');
+        const lbl = this.rootEl.querySelector('#cl-scope-o2-lbl');
+        if (inp) inp.value = String(v);
+        if (lbl) lbl.textContent = v.toFixed(1);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+    });
+    mount('#cl-dso-knob-o2', this.scopeO2Knob.el);
+
+    this.scopeTbKnob = new RotaryKnob<number>({
+      label: 'TIME/DIV',
+      accent: '#56A8F5',
+      size: 42,
+      steps: tbSteps,
+      initialValue: this.scopeCfg.timebaseMsPerDiv,
+      onChange: (v) => {
+        this.scopeCfg.timebaseMsPerDiv = v;
+        const sel = this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-tb');
+        if (sel) sel.value = String(v);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+      onDetentClick: detent,
+    });
+    mount('#cl-dso-knob-tb', this.scopeTbKnob.el);
+
+    this.scopeOhKnob = new RotaryKnob<number>({
+      label: 'H-POS',
+      accent: '#56A8F5',
+      size: 36,
+      min: -4,
+      max: 4,
+      step: 0.2,
+      initialValue: this.scopeCfg.hOffsetDiv ?? 0,
+      formatValue: (v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}d`,
+      onChange: (v) => {
+        this.scopeCfg.hOffsetDiv = v;
+        const inp = this.rootEl.querySelector<HTMLInputElement>('#cl-scope-oh');
+        const lbl = this.rootEl.querySelector('#cl-scope-oh-lbl');
+        if (inp) inp.value = String(v);
+        if (lbl) lbl.textContent = v.toFixed(1);
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+    });
+    mount('#cl-dso-knob-oh', this.scopeOhKnob.el);
+
+    this.scopeTrigKnob = new RotaryKnob<number>({
+      label: 'TRIG LVL',
+      accent: '#fb923c',
+      size: 40,
+      min: -8,
+      max: 10,
+      step: 0.1,
+      initialValue: this.scopeTrigger.levelV,
+      formatValue: (v) => `${v.toFixed(1)}V`,
+      onChange: (v) => {
+        this.scopeTrigger.levelV = v;
+        const inp = this.rootEl.querySelector<HTMLInputElement>('#cl-trig-lvl');
+        const lbl = this.rootEl.querySelector('#cl-trig-lbl');
+        if (inp) inp.value = String(v);
+        if (lbl) lbl.textContent = `${v.toFixed(1)}V`;
+        this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+      },
+    });
+    mount('#cl-dso-knob-trig', this.scopeTrigKnob.el);
+  }
+
   private syncLauncherActiveStates(): void {
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-open-tool]').forEach((b) => {
       const id = b.dataset.openTool!;
       b.classList.toggle('active', this.winMgr.isOpen(id));
     });
+    const closeAllBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-btn-close-all-inst');
+    if (closeAllBtn) {
+      closeAllBtn.classList.toggle('hidden', this.winMgr.getOpenCount() === 0);
+    }
   }
 
   private setOpenTool(tool: FloatingToolId | null): void {
@@ -1448,6 +1699,19 @@ export class CircuitLabController {
     this.scope.clear();
     this.dmmHistory.length = 0;
 
+    // Cleanly reset stale windows, scope offsets, and probe states when switching experiments!
+    this.winMgr.closeAll();
+    this.scopeCfg.ch1OffsetDiv = 0;
+    this.scopeCfg.ch2OffsetDiv = 0;
+    this.scopeCfg.hOffsetDiv = 0;
+    this.scope.setChannelEnabled(1, true);
+    this.scope.setChannelEnabled(2, true);
+    this.rootEl.querySelector('#cl-scope-ch1-on')?.classList.add('active');
+    this.rootEl.querySelector('#cl-scope-ch2-on')?.classList.add('active');
+    this.scopeO1Knob?.setValue(0, false);
+    this.scopeO2Knob?.setValue(0, false);
+    this.scopeOhKnob?.setValue(0, false);
+
     if (loadPresetCircuit) {
       this.engine.loadDocument(exp.circuit);
       this.syncBreadboardButtons(exp.circuit.breadboardEnabled);
@@ -1469,21 +1733,24 @@ export class CircuitLabController {
       if (rec?.scopeTimebaseMs) {
         this.scopeCfg.timebaseMsPerDiv = rec.scopeTimebaseMs;
         (this.rootEl.querySelector('#cl-scope-tb') as HTMLSelectElement).value = String(rec.scopeTimebaseMs);
+        this.scopeTbKnob?.setValue(rec.scopeTimebaseMs, false);
       }
       if (rec?.scopeCh1VDiv) {
         this.scopeCfg.ch1VPerDiv = rec.scopeCh1VDiv;
         (this.rootEl.querySelector('#cl-scope-v1') as HTMLSelectElement).value = String(rec.scopeCh1VDiv);
+        this.scopeV1Knob?.setValue(rec.scopeCh1VDiv, false);
       }
       if (rec?.scopeCh2VDiv) {
         this.scopeCfg.ch2VPerDiv = rec.scopeCh2VDiv;
         (this.rootEl.querySelector('#cl-scope-v2') as HTMLSelectElement).value = String(rec.scopeCh2VDiv);
+        this.scopeV2Knob?.setValue(rec.scopeCh2VDiv, false);
       }
       if (exp.prechargeDC) {
         this.solver.prechargeCapacitorsToDC(this.engine.getDocument(), this.psu, this.sigGen);
       }
       this.syncProbesTo3D();
 
-      // Auto-open ONLY the most helpful single instrument so 90% of the bench stays wide open!
+      // Auto-open ONLY the most helpful single instrument so the bench & 2D schematic stay clean!
       if (rec?.scopeCh1 || rec?.scopeCh2) this.setOpenTool('scope');
       else if (rec?.dmmRed) this.setOpenTool('dmm');
       else this.setOpenTool(null);
@@ -2870,6 +3137,7 @@ export class CircuitLabController {
 
   private setDmmMode(mode: MultimeterMode): void {
     this.dmm.mode = mode;
+    this.dmmModeKnob?.setValue(mode, false);
     this.rootEl.querySelectorAll<HTMLButtonElement>('[data-dmm-mode]').forEach((b) => {
       b.classList.toggle('active', b.dataset.dmmMode === mode);
     });
@@ -2944,6 +3212,27 @@ export class CircuitLabController {
       });
     });
 
+    this.rootEl.querySelector('#cl-btn-close-all-inst')?.addEventListener('click', () => {
+      this.winMgr.closeAll();
+      this.syncLauncherActiveStates();
+    });
+
+    // Scope CH1 / CH2 Independent Enable Switches
+    const ch1Btn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-ch1-on');
+    ch1Btn?.addEventListener('click', () => {
+      const next = !this.scope.isChannelEnabled(1);
+      this.scope.setChannelEnabled(1, next);
+      ch1Btn.classList.toggle('active', next);
+      this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+    });
+    const ch2Btn = this.rootEl.querySelector<HTMLButtonElement>('#cl-scope-ch2-on');
+    ch2Btn?.addEventListener('click', () => {
+      const next = !this.scope.isChannelEnabled(2);
+      this.scope.setChannelEnabled(2, next);
+      ch2Btn.classList.toggle('active', next);
+      this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
+    });
+
     // DMM Auto/Manual Range & Physical Banana Jacks
     const autoRangeBtn = this.rootEl.querySelector<HTMLButtonElement>('#cl-dmm-auto-range');
     const manRangeSel = this.rootEl.querySelector<HTMLSelectElement>('#cl-dmm-man-range');
@@ -2974,13 +3263,16 @@ export class CircuitLabController {
       });
     });
 
-    // Scope V-Pos / H-Pos / Trigger Source controls
+    // Scope V-Pos / H-Pos / Trigger Source controls (2-way synced with Hardware Knobs)
     const bindScopeOffset = (sel: string, lblSel: string, key: 'ch1OffsetDiv' | 'ch2OffsetDiv' | 'hOffsetDiv') => {
       this.rootEl.querySelector<HTMLInputElement>(sel)?.addEventListener('input', (e) => {
         const val = Number((e.target as HTMLInputElement).value);
         this.scopeCfg[key] = val;
         const l = this.rootEl.querySelector(lblSel);
         if (l) l.textContent = val.toFixed(1);
+        if (key === 'ch1OffsetDiv') this.scopeO1Knob?.setValue(val, false);
+        else if (key === 'ch2OffsetDiv') this.scopeO2Knob?.setValue(val, false);
+        else this.scopeOhKnob?.setValue(val, false);
         this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
       });
     };
@@ -3177,17 +3469,24 @@ export class CircuitLabController {
       this.scopeTrigger.levelV = Number((e.target as HTMLInputElement).value);
       const lbl = this.rootEl.querySelector('#cl-trig-lbl');
       if (lbl) lbl.textContent = `${this.scopeTrigger.levelV.toFixed(1)}V`;
+      this.scopeTrigKnob?.setValue(this.scopeTrigger.levelV, false);
       this.scope.render(this.scopeCfg, this.scopeTrigger, this.scopeCursor);
     });
 
     this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-tb')!.addEventListener('change', (e) => {
-      this.scopeCfg.timebaseMsPerDiv = Number((e.target as HTMLSelectElement).value);
+      const v = Number((e.target as HTMLSelectElement).value);
+      this.scopeCfg.timebaseMsPerDiv = v;
+      this.scopeTbKnob?.setValue(v, false);
     });
     this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v1')!.addEventListener('change', (e) => {
-      this.scopeCfg.ch1VPerDiv = Number((e.target as HTMLSelectElement).value);
+      const v = Number((e.target as HTMLSelectElement).value);
+      this.scopeCfg.ch1VPerDiv = v;
+      this.scopeV1Knob?.setValue(v, false);
     });
     this.rootEl.querySelector<HTMLSelectElement>('#cl-scope-v2')!.addEventListener('change', (e) => {
-      this.scopeCfg.ch2VPerDiv = Number((e.target as HTMLSelectElement).value);
+      const v = Number((e.target as HTMLSelectElement).value);
+      this.scopeCfg.ch2VPerDiv = v;
+      this.scopeV2Knob?.setValue(v, false);
     });
     this.rootEl.querySelector('#cl-scope-clear')!.addEventListener('click', () => {
       this.scope.clear();
