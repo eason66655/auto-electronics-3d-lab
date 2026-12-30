@@ -117,8 +117,8 @@ export class ChassisLabEngine {
       controls: this.controls,
       defaultPos: new THREE.Vector3(0.45, 7.8, 10.2),
       defaultTarget: new THREE.Vector3(-0.2, 0.65, -0.05),
-      gridY: -0.02,
-      gridSize: 22,
+      gridY: -0.18,
+      gridSize: 24,
       keyLight: this.keyLightRef,
     });
 
@@ -158,22 +158,9 @@ export class ChassisLabEngine {
     key.shadow.bias = -0.0004;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x38bdf8, 1.05);
+    const rim = new THREE.DirectionalLight(0xdce6f5, 0.92);
     rim.position.set(-7, 5, -6);
     this.scene.add(rim);
-
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(22, 64),
-      new THREE.MeshStandardMaterial({ color: 0x0d1421, roughness: 0.84, metalness: 0.16 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.18;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    const grid = new THREE.GridHelper(24, 32, 0x1e3a5f, 0x132036);
-    grid.position.y = -0.17;
-    this.scene.add(grid);
   }
 
   public setActive(active: boolean): void {

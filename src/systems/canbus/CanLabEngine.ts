@@ -138,19 +138,6 @@ export class CanLabEngine {
     const rim = new THREE.DirectionalLight(0xd4e2f0, 0.85);
     rim.position.set(-7, 5, -6);
     this.scene.add(rim);
-
-    const floor = new THREE.Mesh(
-      new THREE.CircleGeometry(22, 64),
-      new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.88, metalness: 0.08 })
-    );
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -0.02;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    const grid = new THREE.GridHelper(24, 32, 0x1e3a5f, 0x132036);
-    grid.position.y = -0.01;
-    this.scene.add(grid);
   }
 
   public setActive(active: boolean): void {

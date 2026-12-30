@@ -308,7 +308,7 @@ export class SignalFlowManager {
       shellMeshes: [],
       labelAnchor: new THREE.Vector3(2.18, 1.9, 0.72),
       assemblyBasePos: harnessRoot.position.clone(),
-      assemblyExplodeOffset: new THREE.Vector3(0.45, 0.15, 0.25),
+      assemblyExplodeOffset: new THREE.Vector3(0.42, 1.95, 1.35),
       subExplodes: [],
       visible: true,
       xray: false,

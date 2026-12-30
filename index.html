@@ -168,6 +168,7 @@
 
           <div class="inspector-actions" id="inspector-actions">
             <button class="action-btn primary" id="btn-isolate-part" disabled>单独查看</button>
+            <button class="action-btn" id="btn-ghost-others" disabled title="其余零件半透明显示">半透其余</button>
             <button class="action-btn" id="btn-xray-part" disabled>外壳透视</button>
             <button class="action-btn" id="btn-focus-part" disabled>聚焦视角</button>
           </div>
@@ -186,21 +187,33 @@
           </div>
         </aside>
 
+        <!-- Staged Mechanical Explode Step Explanation Banner -->
+        <div class="explode-step-toast hidden" id="explode-step-toast">
+          <strong id="explode-step-title">步骤 1/5</strong>
+          <span id="explode-step-desc"></span>
+        </div>
+
         <!-- Bottom Engineering Control Dock -->
         <section class="control-dock" id="control-dock">
-          <!-- Explode Control -->
+          <!-- Staged Mechanical Explode Control -->
           <div class="dock-group">
             <div class="dock-label">
-              <span>爆炸视图</span>
+              <span>分步拆解</span>
               <strong id="explode-value">0%</strong>
             </div>
             <div class="dock-row">
+              <div class="explode-stage-bar">
+                <button class="seg-btn" id="btn-explode-prev" title="上一步拆解">◀</button>
+                <span class="explode-step-badge" id="explode-stage-badge">0/5</span>
+                <button class="seg-btn" id="btn-explode-next" title="下一步拆解">▶</button>
+              </div>
               <input type="range" id="explode-slider" min="0" max="100" value="0" />
               <div class="mini-seg">
                 <button class="seg-btn active" data-explode="0">装配</button>
-                <button class="seg-btn" data-explode="55">总成</button>
+                <button class="seg-btn" data-explode="64">总成</button>
                 <button class="seg-btn" data-explode="100">全拆</button>
               </div>
+              <button class="seg-btn" id="btn-explode-speed" title="切换拆解动画速度 (0.5× / 1× / 2×)">1×</button>
             </div>
           </div>
 
@@ -248,16 +261,19 @@
 
           <div class="dock-divider"></div>
 
-          <!-- Camera Viewpoints -->
+          <!-- Camera Viewpoints, Lock & Custom View Save -->
           <div class="dock-group compact">
-            <div class="dock-label"><span>工程视角</span></div>
+            <div class="dock-label"><span>视角</span></div>
             <div class="mini-seg" id="camera-preset-group">
               <button class="seg-btn active" data-cam="iso">轴测</button>
-              <button class="seg-btn" data-cam="intake">进气侧</button>
-              <button class="seg-btn" data-cam="exhaust">排气侧</button>
+              <button class="seg-btn" data-cam="intake">进气</button>
+              <button class="seg-btn" data-cam="exhaust">排气</button>
               <button class="seg-btn" data-cam="top">俯视</button>
-              <button class="seg-btn" data-cam="timing">正时端</button>
+              <button class="seg-btn" data-cam="timing">正时</button>
             </div>
+            <button class="seg-btn" id="btn-lock-cam" title="锁定当前视角防止误触旋转">锁定</button>
+            <button class="seg-btn" id="btn-save-cam" title="保存当前自定义视角">存视角</button>
+            <button class="seg-btn" id="btn-load-cam" title="恢复已保存的自定义视角">调视角</button>
           </div>
         </section>
 

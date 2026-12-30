@@ -1,5 +1,5 @@
 import { EMS_PART_ORDER, EMS_PARTS_CATALOG } from '../data/emsCatalog';
-import type { LabEngine } from '../engine/LabEngine';
+import { EMS_EXPLODE_STAGES, type LabEngine } from '../engine/LabEngine';
 import { autoSound } from '../game/AutoSoundEngine';
 import { garageCareer } from '../game/GarageCareer';
 import { repairJuice } from '../game/RepairJuiceFX';
@@ -272,6 +272,12 @@ export class UIController {
     this.btnIsolate.disabled = true;
     this.btnXray.disabled = true;
     this.btnFocus.disabled = true;
+    const ghostBtn = document.getElementById('btn-ghost-others') as HTMLButtonElement | null;
+    if (ghostBtn) {
+      ghostBtn.disabled = true;
+      ghostBtn.classList.remove('active');
+    }
+    if (this.engine.getOthersTranslucentId()) this.engine.setOthersTranslucent(null);
     this.btnIsolate.textContent = '单独查看';
     this.btnXray.classList.remove('active');
     this.localExplodeBox.classList.add('hidden');
@@ -335,6 +341,11 @@ export class UIController {
     this.btnXray.disabled = part.shellMeshes.length === 0;
     this.btnXray.classList.toggle('active', part.xray);
     this.btnFocus.disabled = false;
+    const ghostBtn = document.getElementById('btn-ghost-others') as HTMLButtonElement | null;
+    if (ghostBtn) {
+      ghostBtn.disabled = false;
+      ghostBtn.classList.toggle('active', this.engine.getOthersTranslucentId() === partId);
+    }
 
     if (meta.hasInternalDetail) {
       this.localExplodeBox.classList.remove('hidden');
@@ -487,6 +498,15 @@ export class UIController {
 
     this.btnExitIsolate.addEventListener('click', () => this.exitIsolateMode());
 
+    const btnGhostOthers = document.getElementById('btn-ghost-others') as HTMLButtonElement | null;
+    btnGhostOthers?.addEventListener('click', () => {
+      const sel = this.engine.getSelectedPartId();
+      if (!sel) return;
+      const next = this.engine.getOthersTranslucentId() === sel ? null : sel;
+      this.engine.setOthersTranslucent(next);
+      btnGhostOthers.classList.toggle('active', next !== null);
+    });
+
     this.btnXray.addEventListener('click', () => {
       const sel = this.engine.getSelectedPartId();
       if (!sel) return;
@@ -510,22 +530,82 @@ export class UIController {
       this.engine.setPartLocalExplode(sel, v / 100);
     });
 
-    // Global Explode View slider + quick stage buttons
-    const setGlobalExplodeUi = (pct: number) => {
+    // Staged Mechanical Explode View (0..5) + Step Explanation Toast + Speed Toggle
+    let curStage = 0;
+    let speedIdx = 1;
+    const speeds = [0.5, 1, 2];
+    const stageBadge = document.getElementById('explode-stage-badge');
+    const stepToast = document.getElementById('explode-step-toast');
+    const stepTitle = document.getElementById('explode-step-title');
+    const stepDesc = document.getElementById('explode-step-desc');
+
+    const updateStageUi = (pct: number, explicitStage?: number) => {
       this.explodeSlider.value = String(pct);
       this.explodeValue.textContent = `${pct}%`;
       this.engine.setGlobalExplode(pct / 100);
       document.querySelectorAll<HTMLButtonElement>('[data-explode]').forEach((b) => {
         b.classList.toggle('active', Number(b.dataset.explode) === pct);
       });
+      if (explicitStage !== undefined) {
+        curStage = explicitStage;
+      } else {
+        curStage = EMS_EXPLODE_STAGES.reduce(
+          (best, s) => (pct >= s.pct - 4 ? s.stage : best),
+          0
+        );
+      }
+      if (stageBadge) stageBadge.textContent = `${curStage}/5`;
+      const info = EMS_EXPLODE_STAGES[curStage];
+      if (stepToast && stepTitle && stepDesc) {
+        if (curStage === 0 && pct < 5) {
+          stepToast.classList.add('hidden');
+        } else {
+          stepTitle.textContent = info.title;
+          stepDesc.textContent = info.desc;
+          stepToast.classList.remove('hidden');
+        }
+      }
     };
 
     this.explodeSlider.addEventListener('input', () => {
-      setGlobalExplodeUi(Number(this.explodeSlider.value));
+      updateStageUi(Number(this.explodeSlider.value));
     });
 
     document.querySelectorAll<HTMLButtonElement>('[data-explode]').forEach((btn) => {
-      btn.addEventListener('click', () => setGlobalExplodeUi(Number(btn.dataset.explode)));
+      btn.addEventListener('click', () => updateStageUi(Number(btn.dataset.explode)));
+    });
+
+    document.getElementById('btn-explode-prev')?.addEventListener('click', () => {
+      const next = Math.max(0, curStage - 1);
+      updateStageUi(EMS_EXPLODE_STAGES[next].pct, next);
+    });
+    document.getElementById('btn-explode-next')?.addEventListener('click', () => {
+      const next = Math.min(EMS_EXPLODE_STAGES.length - 1, curStage + 1);
+      updateStageUi(EMS_EXPLODE_STAGES[next].pct, next);
+    });
+    const speedBtn = document.getElementById('btn-explode-speed');
+    speedBtn?.addEventListener('click', () => {
+      speedIdx = (speedIdx + 1) % speeds.length;
+      const sp = speeds[speedIdx];
+      this.engine.setExplodeSpeed(sp);
+      speedBtn.textContent = `${sp}×`;
+    });
+
+    // Lock Camera & Custom Viewpoint Save / Restore
+    const lockBtn = document.getElementById('btn-lock-cam');
+    lockBtn?.addEventListener('click', () => {
+      const next = !this.engine.isCameraLocked();
+      this.engine.setCameraLocked(next);
+      lockBtn.classList.toggle('active', next);
+      lockBtn.textContent = next ? '已锁' : '锁定';
+    });
+    document.getElementById('btn-save-cam')?.addEventListener('click', () => {
+      this.engine.saveCustomView('ems');
+      repairJuice.toast('已保存自定义工程视角', '点击「调视角」可随时平滑回到当前机位', 'emerald');
+    });
+    document.getElementById('btn-load-cam')?.addEventListener('click', () => {
+      const ok = this.engine.loadCustomView('ems');
+      if (!ok) repairJuice.toast('尚未保存自定义视角', '先拖动到满意角度后点击「存视角」', 'gold');
     });
 
     // Real-time 3D Section Clipping Controls
@@ -566,7 +646,7 @@ export class UIController {
       const next = !this.ems.isRunning();
       this.ems.setRunning(next);
       this.btnSimPlay.classList.toggle('active', next);
-      this.btnSimPlay.textContent = next ? '⏸ 运行' : '▶ 暂停';
+      this.btnSimPlay.textContent = next ? '运行' : '暂停';
     });
 
     this.btnSignalFlow.addEventListener('click', () => {
@@ -610,7 +690,8 @@ export class UIController {
 
     this.btnResetView.addEventListener('click', () => {
       if (this.engine.getIsolatedPartId()) this.exitIsolateMode();
-      setGlobalExplodeUi(0);
+      if (this.engine.getOthersTranslucentId()) this.engine.setOthersTranslucent(null);
+      updateStageUi(0, 0);
       this.clipAxis = 'off';
       this.clipSlider.value = '0';
       document.querySelectorAll('[data-clip-axis]').forEach((b) => {

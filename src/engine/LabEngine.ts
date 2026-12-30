@@ -5,8 +5,37 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { MaterialLibrary } from '../materials/materialLibrary';
 import { setRestrainedContourOutline, StudioSceneController } from '../ui/StudioSceneHelper';
 import { workspaceSettings } from '../ui/WorkspaceSettings';
-import { createLabFloorTexture } from '../materials/textures';
 import type { CameraPreset, ClipAxis, LabPartHandle } from '../types/lab';
+
+export interface ExplodeStageInfo {
+  stage: number;
+  title: string;
+  desc: string;
+  pct: number;
+}
+
+export const EMS_EXPLODE_STAGES: ExplodeStageInfo[] = [
+  { stage: 0, title: '整机装配状态', desc: '全部传感器、执行器与线束按实车位置紧固安装。', pct: 0 },
+  { stage: 1, title: '步骤 1/5 · 断开线束与 ECU', desc: '解除主线束锁扣并向外平移 ECU 控制单元，隔离电控信号通路。', pct: 20 },
+  { stage: 2, title: '步骤 2/5 · 拆解点火与喷油执行器', desc: '沿气缸盖安装孔垂直拔出独立点火线圈、火花塞与共轨喷油器。', pct: 42 },
+  { stage: 3, title: '步骤 3/5 · 拆解核心工况传感器', desc: '沿轴向退出曲轴位置（CKP）、凸轮轴（CMP）与氧传感器（O₂）。', pct: 64 },
+  { stage: 4, title: '步骤 4/5 · 分离进气计量组件', desc: '沿进气管路轴线分离热膜式空气流量计（MAF）与电子节气门体（TPS）。', pct: 82 },
+  { stage: 5, title: '步骤 5/5 · 全总成及内部精密拆解', desc: '完整展开各部件内部壳体、线圈、磁芯与电路板结构并显示装配引导线。', pct: 100 },
+];
+
+const PART_EXPLODE_STAGE: Record<string, number> = {
+  harness: 1,
+  ecu: 1,
+  ignition_coil: 2,
+  spark_plug: 2,
+  injector: 2,
+  ckp: 3,
+  cmp: 3,
+  o2: 3,
+  maf: 4,
+  tps: 4,
+  engine_block: 5,
+};
 
 export interface EngineCallbacks {
   onSelectPart: (partId: string | null) => void;
@@ -54,12 +83,17 @@ export class LabEngine {
   private selectedPartId: string | null = null;
   private hoveredPartId: string | null = null;
   private isolatedPartId: string | null = null;
+  private othersTranslucentId: string | null = null;
+  private cameraLocked = false;
   private savedVisibilityBeforeIsolate = new Map<string, boolean>();
   private labelsVisible = true;
 
-  // Explode animation state
+  // Staged mechanical explode animation state + guide lines
   private targetGlobalExplode = 0;
   private currentGlobalExplode = 0;
+  private explodeSpeed = 1.0;
+  private readonly guideLinesGroup = new THREE.Group();
+  private readonly guideEntries = new Map<string, { line: THREE.Line; originRing: THREE.Mesh }>();
 
   // Clipping plane visual laser frame
   private clipAxis: ClipAxis = 'off';
@@ -148,9 +182,8 @@ export class LabEngine {
       this.flight.active = false;
     });
 
-    // Studio 3-point lighting & industrial bench floor
+    // Studio 3-point lighting & seamless studio cyclorama floor
     this.setupLighting();
-    this.setupLabFloor();
 
     this.studioCtrl = new StudioSceneController({
       container,
@@ -161,10 +194,13 @@ export class LabEngine {
       controls: this.controls,
       defaultPos: this.defaultCamPos,
       defaultTarget: this.defaultCamTarget,
-      gridY: -1.16,
-      gridSize: 22,
+      gridY: -1.62,
+      gridSize: 24,
       keyLight: this.keyLightRef,
     });
+
+    // Assembly path guide lines & origin mount rings during mechanical explode
+    this.scene.add(this.guideLinesGroup);
 
     // Clipping laser cutting guide frame (not clipped by clippingPlane!)
     this.clipFrameGroup = this.createClippingGuideFrame();
@@ -179,16 +215,17 @@ export class LabEngine {
     window.addEventListener('resize', this.onResize);
     this.renderer.domElement.addEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.addEventListener('dblclick', this.onDoubleClick);
     this.renderer.domElement.addEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.addEventListener('pointerleave', this.onPointerLeave);
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0xdce8ff, 0x162030, 0.65);
+    const hemi = new THREE.HemisphereLight(0xeef4ff, 0x262d38, 0.72);
     this.scene.add(hemi);
 
-    // Main Key Light (neutral studio softbox)
-    const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.25);
+    // Main Key Light (neutral photography softbox)
+    const keyLight = new THREE.DirectionalLight(0xfffaf2, 2.35);
     keyLight.position.set(6.5, 11.5, 7.5);
     keyLight.castShadow = true;
     this.keyLightRef = keyLight;
@@ -203,48 +240,20 @@ export class LabEngine {
     keyLight.shadow.normalBias = 0.025;
     this.scene.add(keyLight);
 
-    // Warm Industrial Rim Light (rear-left edge pop)
-    const rimLight = new THREE.DirectionalLight(0xffd7a8, 1.15);
+    // Warm Industrial Rim Light (rear-left metallic edge definition)
+    const rimLight = new THREE.DirectionalLight(0xffe7cc, 1.05);
     rimLight.position.set(-7.5, 5.5, -6.5);
     this.scene.add(rimLight);
 
-    // Cool Cyan Technical Fill Light (front-low detail reveal)
-    const fillLight = new THREE.DirectionalLight(0x7dd3fc, 0.7);
-    fillLight.position.set(4.5, 1.8, -5.5);
+    // Neutral Soft Cool Fill Light (front-low shadow detail reveal, NO neon cyan wash)
+    const fillLight = new THREE.DirectionalLight(0xd4e2f4, 0.78);
+    fillLight.position.set(4.5, 2.4, -5.5);
     this.scene.add(fillLight);
 
-    // Subtle workbench under-fill point light
-    const benchAccent = new THREE.PointLight(0x38bdf8, 0.8, 12, 2);
-    benchAccent.position.set(0.5, 3.6, 2.8);
-    this.scene.add(benchAccent);
-  }
-
-  private setupLabFloor(): void {
-    const floorTex = createLabFloorTexture();
-    const floorGeom = new THREE.CircleGeometry(18, 72);
-    const floorMat = new THREE.MeshStandardMaterial({
-      map: floorTex,
-      roughness: 0.72,
-      metalness: 0.25,
-    });
-    const floor = new THREE.Mesh(floorGeom, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -1.62;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-
-    // Subtle calibration ring on the lab floor under the test bench
-    const ringGeom = new THREE.RingGeometry(4.15, 4.21, 96);
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.22,
-      side: THREE.DoubleSide,
-    });
-    const ring = new THREE.Mesh(ringGeom, ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(0.35, -1.61, 0.2);
-    this.scene.add(ring);
+    // Subtle overhead softbox fill
+    const topFill = new THREE.PointLight(0xeaf1fa, 0.55, 14, 2);
+    topFill.position.set(0.5, 4.2, 2.8);
+    this.scene.add(topFill);
   }
 
   private createClippingGuideFrame(): THREE.Group {
@@ -407,6 +416,64 @@ export class LabEngine {
 
   public setGlobalExplode(amount: number): void {
     this.targetGlobalExplode = THREE.MathUtils.clamp(amount, 0, 1);
+  }
+
+  public setExplodeSpeed(speed: number): void {
+    this.explodeSpeed = Math.max(0.25, Math.min(3.0, speed));
+  }
+
+  public setCameraLocked(locked: boolean): void {
+    this.cameraLocked = locked;
+    this.controls.enableRotate = !locked;
+    this.controls.enablePan = !locked;
+    this.controls.enableZoom = !locked;
+  }
+
+  public isCameraLocked(): boolean {
+    return this.cameraLocked;
+  }
+
+  public saveCustomView(slot = 'default'): void {
+    try {
+      const payload = {
+        pos: this.camera.position.toArray(),
+        target: this.controls.target.toArray(),
+      };
+      localStorage.setItem(`autolab_v32_cam_${slot}`, JSON.stringify(payload));
+    } catch { /* ignore */ }
+  }
+
+  public loadCustomView(slot = 'default'): boolean {
+    try {
+      const raw = localStorage.getItem(`autolab_v32_cam_${slot}`);
+      if (!raw) return false;
+      const p = JSON.parse(raw) as { pos: [number, number, number]; target: [number, number, number] };
+      if (!Array.isArray(p.pos) || !Array.isArray(p.target)) return false;
+      this.flyTo(new THREE.Vector3(...p.pos), new THREE.Vector3(...p.target), 0.48);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public setOthersTranslucent(focusPartId: string | null): void {
+    this.othersTranslucentId = focusPartId;
+    for (const part of this.parts.values()) {
+      const shouldGhost = Boolean(focusPartId && part.id !== focusPartId);
+      const meshes = this.collectAllMeshes(part.root);
+      for (const mesh of meshes) {
+        const entry = this.meshMaterialCache.get(mesh);
+        if (!entry) continue;
+        const useXray = shouldGhost || part.xray;
+        mesh.material = useXray ? entry.xray : entry.highlightable;
+        mesh.castShadow = !useXray;
+      }
+      this.refreshPartHighlight(part.id);
+    }
+  }
+
+  public getOthersTranslucentId(): string | null {
+    return this.othersTranslucentId;
   }
 
   public isolatePart(partId: string | null): void {
@@ -572,16 +639,24 @@ export class LabEngine {
 
   private applyPartExplodeTransform(part: LabPartHandle): void {
     const gT = this.currentGlobalExplode;
-    // Assembly separates mostly during 0..0.58 of global explode (unless isolated)
-    const assemblyFactor = this.isolatedPartId ? 0 : Math.min(1, gT / 0.58);
+    // Mechanical stage-ordered explode: Stage 1 (harness/ecu) moves first, then ignition/fuel, sensors, intake, then internals!
+    const st = PART_EXPLODE_STAGE[part.id] ?? 3;
+    const stageStart = (st - 1) * 0.16;
+    const stageSpan = 0.24;
+    const assemblyFactor = this.isolatedPartId
+      ? 0
+      : THREE.MathUtils.clamp((gT - stageStart) / stageSpan, 0, 1);
     const easedAssembly = 1 - Math.pow(1 - assemblyFactor, 3);
 
     part.root.position
       .copy(part.assemblyBasePos)
       .addScaledVector(part.assemblyExplodeOffset, easedAssembly);
 
-    // Internal sub-assembly explode responds to BOTH global explode (stage 2: 0.35..1.0) AND local slider
-    const globalInternalT = THREE.MathUtils.clamp((gT - 0.35) / 0.65, 0, 1);
+    // Update dashed mechanical assembly path guide line + origin mount marker
+    this.updateAssemblyGuideLine(part, easedAssembly);
+
+    // Internal sub-assembly explode responds to BOTH global explode (stage 5: 0.68..1.0) AND local slider
+    const globalInternalT = THREE.MathUtils.clamp((gT - 0.68) / 0.32, 0, 1);
     const combinedInternalT = Math.max(globalInternalT, part.localExplode);
 
     for (const sub of part.subExplodes) {
@@ -598,6 +673,49 @@ export class LabEngine {
         );
       }
     }
+  }
+
+  private updateAssemblyGuideLine(part: LabPartHandle, factor: number): void {
+    const show = factor > 0.03 && part.visible && this.isolatedPartId === null && part.assemblyExplodeOffset.lengthSq() > 0.04;
+    let entry = this.guideEntries.get(part.id);
+    if (!show) {
+      if (entry) {
+        entry.line.visible = false;
+        entry.originRing.visible = false;
+      }
+      return;
+    }
+    const baseAnchor = part.assemblyBasePos.clone().add(part.labelAnchor);
+    const curAnchor = part.root.position.clone().add(part.labelAnchor);
+    if (!entry) {
+      const geo = new THREE.BufferGeometry().setFromPoints([baseAnchor, curAnchor]);
+      const mat = new THREE.LineDashedMaterial({
+        color: 0x56a8f5,
+        dashSize: 0.14,
+        gapSize: 0.09,
+        transparent: true,
+        opacity: 0.55,
+      });
+      const line = new THREE.Line(geo, mat);
+      line.computeLineDistances();
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.055, 0.085, 20),
+        new THREE.MeshBasicMaterial({ color: 0x56a8f5, transparent: true, opacity: 0.55, side: THREE.DoubleSide })
+      );
+      ring.rotation.x = -Math.PI / 2;
+      this.guideLinesGroup.add(line);
+      this.guideLinesGroup.add(ring);
+      entry = { line, originRing: ring };
+      this.guideEntries.set(part.id, entry);
+    }
+    const pos = entry.line.geometry.attributes.position as THREE.BufferAttribute;
+    pos.setXYZ(0, baseAnchor.x, baseAnchor.y, baseAnchor.z);
+    pos.setXYZ(1, curAnchor.x, curAnchor.y, curAnchor.z);
+    pos.needsUpdate = true;
+    entry.line.computeLineDistances();
+    entry.line.visible = true;
+    entry.originRing.position.copy(baseAnchor);
+    entry.originRing.visible = true;
   }
 
   public setPaused(paused: boolean): void {
@@ -617,21 +735,22 @@ export class LabEngine {
       this.lastTime = now;
       this.totalElapsed += dt;
 
-      // Smooth explode interpolation
+      // Smooth explode interpolation with adjustable speed
       if (Math.abs(this.targetGlobalExplode - this.currentGlobalExplode) > 0.0005) {
         this.currentGlobalExplode = THREE.MathUtils.lerp(
           this.currentGlobalExplode,
           this.targetGlobalExplode,
-          Math.min(1, dt * 8.5)
+          Math.min(1, dt * 6.5 * this.explodeSpeed)
         );
         for (const p of this.parts.values()) {
           this.applyPartExplodeTransform(p);
         }
       }
 
-      // Smooth camera flight (instant snap when smoothCamera is disabled)
+      // Smooth camera flight (instant snap when smoothCamera is disabled or reducedMotion enabled)
       if (this.flight.active) {
-        if (!workspaceSettings.get().smoothCamera) {
+        const p = workspaceSettings.get();
+        if (!p.smoothCamera || p.reducedMotion) {
           this.camera.position.copy(this.flight.endPos);
           this.controls.target.copy(this.flight.endTarget);
           this.flight.active = false;
@@ -696,6 +815,16 @@ export class LabEngine {
     this.selectPart(hitId);
   };
 
+  private readonly onDoubleClick = (e: MouseEvent): void => {
+    const hitId = this.raycastPartAt(e.clientX, e.clientY);
+    if (hitId) {
+      this.selectPart(hitId);
+      this.focusPart(hitId);
+    } else {
+      this.setCameraPreset('iso');
+    }
+  };
+
   private readonly onPointerMove = (e: PointerEvent): void => {
     const hitId = this.raycastPartAt(e.clientX, e.clientY);
     if (hitId !== this.hoveredPartId) {
@@ -733,6 +862,7 @@ export class LabEngine {
     window.removeEventListener('resize', this.onResize);
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.onPointerUp);
+    this.renderer.domElement.removeEventListener('dblclick', this.onDoubleClick);
     this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
     this.renderer.domElement.removeEventListener('pointerleave', this.onPointerLeave);
     this.materials.dispose();

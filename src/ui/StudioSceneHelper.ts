@@ -18,6 +18,9 @@ export class StudioSceneController {
   private readonly labelLayer: HTMLElement;
   public readonly viewCube: ViewCubeGizmo;
   private gridHelper: THREE.GridHelper | null = null;
+  private shadowFloor: THREE.Mesh | null = null;
+  private cycloramaDisc: THREE.Mesh | null = null;
+  private axisGuide: THREE.AxesHelper | null = null;
   private readonly keyLight?: THREE.DirectionalLight;
   private labelAccum = 0;
   private readonly unsub: () => void;
@@ -46,15 +49,51 @@ export class StudioSceneController {
     this.labelLayer = opts.labelLayer;
     this.keyLight = opts.keyLight;
 
+    const floorY = opts.gridY ?? -0.58;
+
+    // Seamless infinite-blend studio shadow catcher (ZERO circular cliff seam!)
+    const shadowMat = new THREE.ShadowMaterial({ opacity: 0.36 });
+    this.shadowFloor = new THREE.Mesh(new THREE.PlaneGeometry(120, 120), shadowMat);
+    this.shadowFloor.rotation.x = -Math.PI / 2;
+    this.shadowFloor.position.y = floorY;
+    this.shadowFloor.receiveShadow = true;
+    this.scene.add(this.shadowFloor);
+
+    // Subtle radial photography cyclorama vignette that fades smoothly to 0 alpha at outer edge
+    const cycTex = this.createRadialCycloramaTexture();
+    const cycMat = new THREE.MeshBasicMaterial({
+      map: cycTex,
+      transparent: true,
+      opacity: 0.24,
+      depthWrite: false,
+    });
+    this.cycloramaDisc = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), cycMat);
+    this.cycloramaDisc.rotation.x = -Math.PI / 2;
+    this.cycloramaDisc.position.y = floorY - 0.004;
+    this.scene.add(this.cycloramaDisc);
+
     this.gridHelper = new THREE.GridHelper(
-      opts.gridSize ?? 22,
-      opts.gridSize ?? 22,
-      0x3b4856,
-      0x222830
+      opts.gridSize ?? 24,
+      opts.gridSize ?? 24,
+      0x475569,
+      0x272e38
     );
-    this.gridHelper.position.y = opts.gridY ?? -0.58;
+    this.gridHelper.position.y = floorY + 0.002;
+    const gm = this.gridHelper.material as THREE.LineBasicMaterial | THREE.LineBasicMaterial[];
+    const setGridTransparent = (m: THREE.Material) => {
+      m.transparent = true;
+      m.opacity = 0.55;
+      m.depthWrite = false;
+    };
+    if (Array.isArray(gm)) gm.forEach(setGridTransparent);
+    else setGridTransparent(gm);
     this.gridHelper.visible = false;
     this.scene.add(this.gridHelper);
+
+    this.axisGuide = new THREE.AxesHelper(2.4);
+    this.axisGuide.position.set(0, floorY + 0.006, 0);
+    this.axisGuide.visible = false;
+    this.scene.add(this.axisGuide);
 
     this.viewCube = new ViewCubeGizmo(
       opts.container,
@@ -68,24 +107,58 @@ export class StudioSceneController {
     this.unsub = workspaceSettings.subscribe((p) => this.applyPrefs(p));
   }
 
+  private createRadialCycloramaTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d')!;
+    const g = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+    g.addColorStop(0, 'rgba(255,255,255,0.9)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.82, 'rgba(255,255,255,0.04)');
+    g.addColorStop(1, 'rgba(255,255,255,0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   public applyPrefs(p: WorkspacePreferences): void {
-    // 1. Studio Background (Dark Graphite / Light Cyclorama / Engineering Grid)
+    // 1. Studio Background (Seamless Dark Studio / Light Studio / Engineering Analysis Grid)
+    const cycMat = this.cycloramaDisc?.material as THREE.MeshBasicMaterial | undefined;
+    const shMat = this.shadowFloor?.material as THREE.ShadowMaterial | undefined;
     if (p.studioBg === 'light') {
-      this.scene.background = new THREE.Color(0xe6eaef);
-      this.scene.fog = new THREE.FogExp2(0xe6eaef, 0.012);
-      this.renderer.toneMappingExposure = 1.06;
+      this.scene.background = new THREE.Color(0xe7ebf0);
+      this.scene.fog = new THREE.FogExp2(0xe7ebf0, 0.011);
+      this.renderer.toneMappingExposure = 1.05;
+      if (cycMat) { cycMat.color.setHex(0xffffff); cycMat.opacity = 0.42; }
+      if (shMat) shMat.opacity = 0.22;
       if (this.gridHelper) this.gridHelper.visible = false;
+      if (this.axisGuide) this.axisGuide.visible = false;
     } else if (p.studioBg === 'grid') {
-      const col = p.theme === 'light' ? 0xdde3ea : 0x13161a;
+      const col = p.theme === 'light' ? 0xdde3ea : 0x14171c;
       this.scene.background = new THREE.Color(col);
-      this.scene.fog = new THREE.FogExp2(col, 0.011);
-      this.renderer.toneMappingExposure = 1.1;
-      if (this.gridHelper) this.gridHelper.visible = true;
+      this.scene.fog = new THREE.FogExp2(col, 0.012);
+      this.renderer.toneMappingExposure = 1.08;
+      if (cycMat) { cycMat.color.setHex(p.theme === 'light' ? 0xffffff : 0x3b4858); cycMat.opacity = 0.16; }
+      if (shMat) shMat.opacity = p.theme === 'light' ? 0.20 : 0.36;
+      if (this.gridHelper) {
+        this.gridHelper.visible = true;
+        const gm = this.gridHelper.material as THREE.Material | THREE.Material[];
+        const op = Math.max(0.1, Math.min(1, p.gridOpacity ?? 0.55));
+        if (Array.isArray(gm)) gm.forEach((m) => { m.opacity = op; });
+        else gm.opacity = op;
+      }
+      if (this.axisGuide) this.axisGuide.visible = true;
     } else {
-      this.scene.background = new THREE.Color(0x13161a);
-      this.scene.fog = new THREE.FogExp2(0x13161a, 0.015);
-      this.renderer.toneMappingExposure = 1.12;
+      this.scene.background = new THREE.Color(0x14171c);
+      this.scene.fog = new THREE.FogExp2(0x14171c, 0.014);
+      this.renderer.toneMappingExposure = 1.1;
+      if (cycMat) { cycMat.color.setHex(0x4b5869); cycMat.opacity = 0.20; }
+      if (shMat) shMat.opacity = 0.42;
       if (this.gridHelper) this.gridHelper.visible = false;
+      if (this.axisGuide) this.axisGuide.visible = false;
     }
 
     // 2. Render Quality (PixelRatio & Shadow Map Resolution)
@@ -137,7 +210,25 @@ export class StudioSceneController {
     if (this.gridHelper) {
       this.scene.remove(this.gridHelper);
       this.gridHelper.geometry.dispose();
-      (this.gridHelper.material as THREE.Material).dispose();
+      const gm = this.gridHelper.material;
+      if (Array.isArray(gm)) gm.forEach((m) => m.dispose());
+      else gm.dispose();
+    }
+    if (this.shadowFloor) {
+      this.scene.remove(this.shadowFloor);
+      this.shadowFloor.geometry.dispose();
+      (this.shadowFloor.material as THREE.Material).dispose();
+    }
+    if (this.cycloramaDisc) {
+      this.scene.remove(this.cycloramaDisc);
+      this.cycloramaDisc.geometry.dispose();
+      const m = this.cycloramaDisc.material as THREE.MeshBasicMaterial;
+      m.map?.dispose();
+      m.dispose();
+    }
+    if (this.axisGuide) {
+      this.scene.remove(this.axisGuide);
+      this.axisGuide.dispose();
     }
   }
 }

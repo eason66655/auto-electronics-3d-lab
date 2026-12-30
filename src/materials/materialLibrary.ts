@@ -88,70 +88,77 @@ export class MaterialLibrary {
     };
 
     this.castAluminum = reg(new THREE.MeshStandardMaterial({
-      color: 0xb7c2ce,
-      metalness: 0.78,
-      roughness: 0.38,
+      color: 0xbac4cf,
+      metalness: 0.84,
+      roughness: 0.42,
+      roughnessMap: castBump,
       bumpMap: castBump,
-      bumpScale: 0.008,
+      bumpScale: 0.011,
       side: THREE.DoubleSide,
     }));
 
     this.darkCastAluminum = reg(new THREE.MeshStandardMaterial({
-      color: 0x6f7b89,
-      metalness: 0.74,
-      roughness: 0.44,
-      bumpMap: castBump,
-      bumpScale: 0.01,
-      side: THREE.DoubleSide,
-    }));
-
-    this.engineBlockMetal = reg(new THREE.MeshStandardMaterial({
-      color: 0x56606d,
-      metalness: 0.76,
-      roughness: 0.46,
+      color: 0x677280,
+      metalness: 0.80,
+      roughness: 0.48,
+      roughnessMap: castBump,
       bumpMap: castBump,
       bumpScale: 0.012,
       side: THREE.DoubleSide,
     }));
 
+    this.engineBlockMetal = reg(new THREE.MeshStandardMaterial({
+      color: 0x525c68,
+      metalness: 0.82,
+      roughness: 0.50,
+      roughnessMap: castBump,
+      bumpMap: castBump,
+      bumpScale: 0.014,
+      side: THREE.DoubleSide,
+    }));
+
     this.machinedSteel = reg(new THREE.MeshStandardMaterial({
-      color: 0xc8d2dc,
-      metalness: 0.9,
-      roughness: 0.22,
+      color: 0xcbd4de,
+      metalness: 0.94,
+      roughness: 0.20,
+      roughnessMap: brushedBump,
       bumpMap: brushedBump,
       bumpScale: 0.004,
       side: THREE.DoubleSide,
     }));
 
     this.stainlessSteel = reg(new THREE.MeshStandardMaterial({
-      color: 0xd9e1e8,
-      metalness: 0.92,
-      roughness: 0.2,
+      color: 0xdce4ec,
+      metalness: 0.95,
+      roughness: 0.16,
+      roughnessMap: brushedBump,
       bumpMap: brushedBump,
       bumpScale: 0.003,
       side: THREE.DoubleSide,
     }));
 
     this.chromePlated = reg(new THREE.MeshStandardMaterial({
-      color: 0xedf2f7,
-      metalness: 0.96,
-      roughness: 0.1,
+      color: 0xf1f5f9,
+      metalness: 0.98,
+      roughness: 0.08,
       side: THREE.DoubleSide,
     }));
 
     this.castIronExhaust = reg(new THREE.MeshStandardMaterial({
-      color: 0x5c4b44,
-      metalness: 0.65,
-      roughness: 0.62,
+      color: 0x594840,
+      metalness: 0.68,
+      roughness: 0.68,
+      roughnessMap: castBump,
       bumpMap: castBump,
-      bumpScale: 0.018,
+      bumpScale: 0.02,
       side: THREE.DoubleSide,
     }));
 
     this.brass = reg(new THREE.MeshStandardMaterial({
-      color: 0xd4a44a,
-      metalness: 0.88,
-      roughness: 0.26,
+      color: 0xd4a94d,
+      metalness: 0.92,
+      roughness: 0.24,
+      roughnessMap: brushedBump,
       bumpMap: brushedBump,
       bumpScale: 0.003,
       side: THREE.DoubleSide,
@@ -204,11 +211,12 @@ export class MaterialLibrary {
     }));
 
     this.valveCoverAnodized = reg(new THREE.MeshStandardMaterial({
-      color: 0x202733,
-      metalness: 0.62,
-      roughness: 0.34,
+      color: 0x252b34,
+      metalness: 0.72,
+      roughness: 0.36,
+      roughnessMap: castBump,
       bumpMap: castBump,
-      bumpScale: 0.006,
+      bumpScale: 0.007,
       side: THREE.DoubleSide,
     }));
 
@@ -287,11 +295,11 @@ export class MaterialLibrary {
     }));
 
     this.nylonBlack = reg(new THREE.MeshStandardMaterial({
-      color: 0x1e242d,
-      metalness: 0.06,
-      roughness: 0.58,
+      color: 0x1d2128,
+      metalness: 0.03,
+      roughness: 0.68,
       bumpMap: castBump,
-      bumpScale: 0.003,
+      bumpScale: 0.0045,
       side: THREE.DoubleSide,
     }));
 
@@ -324,9 +332,9 @@ export class MaterialLibrary {
     }));
 
     this.siliconeBoot = reg(new THREE.MeshStandardMaterial({
-      color: 0x262c36,
-      metalness: 0.03,
-      roughness: 0.72,
+      color: 0x22262e,
+      metalness: 0.0,
+      roughness: 0.86,
       bumpMap: corrugatedBump,
       bumpScale: 0.008,
       side: THREE.DoubleSide,
@@ -354,11 +362,11 @@ export class MaterialLibrary {
     }));
 
     this.harnessConduit = reg(new THREE.MeshStandardMaterial({
-      color: 0x191f28,
-      metalness: 0.08,
-      roughness: 0.65,
+      color: 0x191d24,
+      metalness: 0.02,
+      roughness: 0.84,
       bumpMap: corrugatedBump,
-      bumpScale: 0.012,
+      bumpScale: 0.013,
       side: THREE.DoubleSide,
     }));
 
@@ -377,9 +385,9 @@ export class MaterialLibrary {
     }));
 
     this.timingBeltRubber = reg(new THREE.MeshStandardMaterial({
-      color: 0x181c22,
-      metalness: 0.05,
-      roughness: 0.85,
+      color: 0x171a20,
+      metalness: 0.0,
+      roughness: 0.92,
       side: THREE.DoubleSide,
     }));
 
