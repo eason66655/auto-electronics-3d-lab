@@ -329,6 +329,7 @@ export class CircuitLabController {
       getDocument: () => this.engine.getDocument(),
       getSnapshot: () => this.lastSnap,
       getFlowMode: () => this.engine.getFlowMode(),
+      getAnalysisMode: () => this.analysisMode,
       getActiveWireColor: () => this.engine.getActiveWireColor(),
       onSelectComponent: (cid) => {
         this.engine.selectComponent(cid);
@@ -336,6 +337,12 @@ export class CircuitLabController {
       },
       onSelectWire: (wid) => {
         this.engine.selectWire(wid);
+        this.refreshRightInspector();
+      },
+      onFocusIn3D: (cid) => {
+        this.engine.selectComponent(cid);
+        this.setViewMode('3d');
+        this.engine.focusComponentIn3D(cid);
         this.refreshRightInspector();
       },
       onDocumentMutated: (recordUndo) => {
@@ -852,6 +859,7 @@ export class CircuitLabController {
       this.winMgr.open(tool);
     }
     this.syncLauncherActiveStates();
+    if (this.viewMode === '2d') this.schematic2d.scheduleFitToContent();
   }
 
   private setViewMode(mode: '3d' | '2d'): void {
@@ -1494,7 +1502,7 @@ export class CircuitLabController {
     this.renderExperimentManual(exp);
     this.renderQuickBar();
     this.refreshRightInspector();
-    if (this.viewMode === '2d') this.schematic2d.fitToContent();
+    if (this.viewMode === '2d') this.schematic2d.scheduleFitToContent();
   }
 
   private renderExperimentManual(exp: ExperimentSpec): void {

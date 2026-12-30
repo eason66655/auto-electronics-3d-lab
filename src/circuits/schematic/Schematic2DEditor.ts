@@ -1,5 +1,6 @@
 import { COMPONENT_CATALOG } from '../catalog/componentCatalog';
 import { buildNetlist, endpointKey } from '../solver/NetlistBuilder';
+import type { AnalysisViewMode } from '../analysis/CircuitAnalysisEngine';
 import type {
   CircuitDocument,
   CurrentFlowMode,
@@ -13,9 +14,11 @@ export interface Schematic2DCallbacks {
   getDocument: () => CircuitDocument;
   getSnapshot: () => SimulationSnapshot | null;
   getFlowMode: () => CurrentFlowMode;
+  getAnalysisMode?: () => AnalysisViewMode;
   getActiveWireColor: () => string;
   onSelectComponent: (compId: string | null) => void;
   onSelectWire: (wireId: string | null) => void;
+  onFocusIn3D?: (compId: string) => void;
   onDocumentMutated: (recordUndo: boolean) => void;
   onConnectWire: (from: WireEndpoint, to: WireEndpoint) => void;
   onDeleteItems: (compIds: string[], wireIds: string[]) => void;
@@ -25,9 +28,40 @@ export interface Schematic2DCallbacks {
   onProbeAttach?: (ep: WireEndpoint) => boolean;
 }
 
+export interface Schematic2DPrefs {
+  gridStepWorld: 0.25 | 0.5;
+  textSize: 10 | 12 | 14;
+  wireWidth: 1.6 | 2.2 | 3.0;
+  nodeRadius: 3.2 | 4.5 | 6.0;
+  showParams: boolean;
+  showNetNames: boolean;
+  showViOverlay: boolean;
+  neutralWires: boolean;
+}
+
+const SCH2D_PREFS_KEY = 'autolab_v32_sch2d_prefs';
+const DEFAULT_PREFS: Schematic2DPrefs = {
+  gridStepWorld: 0.25,
+  textSize: 12,
+  wireWidth: 2.2,
+  nodeRadius: 4.5,
+  showParams: true,
+  showNetNames: true,
+  showViOverlay: true,
+  neutralWires: true,
+};
+
 interface Pt {
   x: number;
   y: number;
+}
+
+interface Box {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  compId?: string;
 }
 
 interface Seg {
@@ -40,22 +74,55 @@ interface Seg {
   horiz: boolean;
 }
 
-const SCALE_WORLD_TO_PX = 86; // 1.0 bench unit -> 86 schematic px (0.25 grid = 21.5px)
+const SCALE_WORLD_TO_PX = 88; // 1.0 bench unit -> 88 schematic px
+
+function loadSch2DPrefs(): Schematic2DPrefs {
+  try {
+    const raw = localStorage.getItem(SCH2D_PREFS_KEY);
+    if (!raw) return { ...DEFAULT_PREFS };
+    return { ...DEFAULT_PREFS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_PREFS };
+  }
+}
+
+function saveSch2DPrefs(p: Schematic2DPrefs): void {
+  try {
+    localStorage.setItem(SCH2D_PREFS_KEY, JSON.stringify(p));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+function segIntersectsBox(a: Pt, b: Pt, box: Box): boolean {
+  const minX = Math.min(a.x, b.x);
+  const maxX = Math.max(a.x, b.x);
+  const minY = Math.min(a.y, b.y);
+  const maxY = Math.max(a.y, b.y);
+  if (maxX <= box.x1 || minX >= box.x2 || maxY <= box.y1 || minY >= box.y2) return false;
+  return true;
+}
+
+function boxesOverlap(a: Box, b: Box): boolean {
+  return !(a.x2 <= b.x1 || a.x1 >= b.x2 || a.y2 <= b.y1 || a.y1 >= b.y2);
+}
 
 /**
- * Interactive Standard 2D Circuit Schematic Editor (V3.1):
- * Shares the EXACT SAME CircuitDocument and live SimulationSnapshot as the 3D Workbench!
- * Features:
- * - Standard GB/IEC schematic symbols, reference designators, live parameter values & Net labels
- * - Grid snapping, orthogonal Manhattan routing, connected junction dots vs crossing bridge arcs
- * - Pan & zoom, pin magnification & magnetic preview wire, marquee box-select, multi-move,
- *   copy/paste (Ctrl+C/V), rotate (R), Delete, ESC cancel, and crisp PNG export for PDF reports.
+ * Interactive Standard 2D Circuit Schematic Editor (V3.2 Craft Overhaul):
+ * - Viewport-aware Auto-Fit accounting for sidebars, toolbars, docks & open floating instruments
+ * - Obstacle-avoiding orthogonal Manhattan routing with bridge hop arcs & junction dots
+ * - High-contrast neutral default wires (no invisible dark GND strokes!) + analysis-mode coloring
+ * - Non-overlapping Net / Voltage label placement
+ * - User-triggered undoable Topological Auto-Layout (Power top, GND bottom, Signal left -> right)
+ * - Configurable Display Settings (grid, font size, wire width, node dot size, parameter/net/V-I toggles)
+ * - 2D <-> 3D selection & focus linkage sharing the exact same CircuitDocument & SimulationSnapshot
  */
 export class Schematic2DEditor {
   private readonly layerEl: HTMLElement;
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly cbs: Schematic2DCallbacks;
+  private prefs: Schematic2DPrefs = loadSch2DPrefs();
 
   private active = false;
   private zoom = 1.0;
@@ -82,6 +149,7 @@ export class Schematic2DEditor {
   private animPhase = 0;
   private rafId = 0;
   private lastTs = performance.now();
+  private fitScheduled = false;
 
   constructor(hostContainer: HTMLElement, cbs: Schematic2DCallbacks) {
     this.cbs = cbs;
@@ -89,14 +157,57 @@ export class Schematic2DEditor {
     this.layerEl.className = 'schematic-2d-layer hidden';
     this.layerEl.id = 'cl-schematic-2d';
     this.layerEl.innerHTML = `
-      <div class="sch2d-toolbar">
-        <span>2D 原理图视图</span>
-        <button type="button" class="seg-btn" id="sch2d-zoom-in" title="放大">+</button>
-        <button type="button" class="seg-btn" id="sch2d-zoom-out" title="缩小">−</button>
-        <button type="button" class="seg-btn" id="sch2d-fit" title="适配全图">适配</button>
-        <button type="button" class="seg-btn" id="sch2d-copy" title="复制选中 (Ctrl+C)">复制</button>
-        <button type="button" class="seg-btn" id="sch2d-paste" title="粘贴 (Ctrl+V)">粘贴</button>
-        <span class="sch2d-hint" id="sch2d-status">拖框多选 · 点引脚正交连线 · 滚轮缩放 · 右键平移</span>
+      <div class="sch2d-toolbar" id="sch2d-toolbar">
+        <span class="sch2d-title">2D 原理图</span>
+        <span class="sch2d-sep"></span>
+        <button type="button" class="seg-btn" id="sch2d-zoom-in" title="放大视图">+</button>
+        <button type="button" class="seg-btn" id="sch2d-zoom-out" title="缩小视图">−</button>
+        <button type="button" class="seg-btn" id="sch2d-fit" title="自动适应当前可见视窗（避让面板与仪器）">适配全图</button>
+        <button type="button" class="seg-btn" id="sch2d-auto-layout" title="按拓扑结构自动整理元件布局（电源在上、地在下、信号左至右，支持 Ctrl+Z 撤销）">自动整理</button>
+        <span class="sch2d-sep"></span>
+        <button type="button" class="seg-btn" id="sch2d-copy" title="复制选中元件 (Ctrl+C)">复制</button>
+        <button type="button" class="seg-btn" id="sch2d-paste" title="粘贴元件 (Ctrl+V)">粘贴</button>
+        <button type="button" class="seg-btn hidden" id="sch2d-locate-3d" title="在 3D 实验台中定位并聚焦当前选中元件">3D 定位</button>
+        <span class="sch2d-sep"></span>
+        <button type="button" class="seg-btn" id="sch2d-opts-btn" title="2D 原理图显示选项（网格、字体、线宽、标注）">显示设置</button>
+        <span class="sch2d-hint" id="sch2d-status">双击元件在 3D 定位 · 点引脚连线 · 右键平移</span>
+      </div>
+      <div class="sch2d-opts-pop hidden" id="sch2d-opts-pop">
+        <div class="sch2d-opt-row">
+          <span>网格密度</span>
+          <select id="sch2d-opt-grid">
+            <option value="0.25">精细 (0.25)</option>
+            <option value="0.5">标准 (0.50)</option>
+          </select>
+        </div>
+        <div class="sch2d-opt-row">
+          <span>标注字号</span>
+          <select id="sch2d-opt-text">
+            <option value="10">紧凑 10px</option>
+            <option value="12">标准 12px</option>
+            <option value="14">清晰 14px</option>
+          </select>
+        </div>
+        <div class="sch2d-opt-row">
+          <span>导线粗细</span>
+          <select id="sch2d-opt-wire">
+            <option value="1.6">细线 1.6px</option>
+            <option value="2.2">标准 2.2px</option>
+            <option value="3">加粗 3.0px</option>
+          </select>
+        </div>
+        <div class="sch2d-opt-row">
+          <span>节点大小</span>
+          <select id="sch2d-opt-node">
+            <option value="3.2">小 (3.2px)</option>
+            <option value="4.5">中 (4.5px)</option>
+            <option value="6">大 (6.0px)</option>
+          </select>
+        </div>
+        <label class="sch2d-opt-chk"><input type="checkbox" id="sch2d-opt-params" /><span>显示元件参数</span></label>
+        <label class="sch2d-opt-chk"><input type="checkbox" id="sch2d-opt-nets" /><span>显示网络名称</span></label>
+        <label class="sch2d-opt-chk"><input type="checkbox" id="sch2d-opt-vi" /><span>显示节点电压与支路电流</span></label>
+        <label class="sch2d-opt-chk"><input type="checkbox" id="sch2d-opt-neutral" /><span>中性高对比导线色（推荐）</span></label>
       </div>
       <canvas class="sch2d-canvas" id="cl-sch2d-canvas"></canvas>
     `;
@@ -107,6 +218,7 @@ export class Schematic2DEditor {
     if (!ctx) throw new Error('Failed to init Schematic2DEditor 2D context');
     this.ctx = ctx;
 
+    this.syncOptionsUi();
     this.bindEvents();
   }
 
@@ -119,19 +231,57 @@ export class Schematic2DEditor {
     this.layerEl.classList.toggle('hidden', !active);
     if (active) {
       this.resize();
-      this.fitToContent();
+      this.scheduleFitToContent();
       this.lastTs = performance.now();
       this.startLoop();
     } else {
       cancelAnimationFrame(this.rafId);
       this.pendingWireStart = null;
+      this.layerEl.querySelector('#sch2d-opts-pop')?.classList.add('hidden');
     }
+  }
+
+  public scheduleFitToContent(): void {
+    if (!this.active || this.fitScheduled) return;
+    this.fitScheduled = true;
+    requestAnimationFrame(() => {
+      this.fitScheduled = false;
+      if (!this.active) return;
+      this.resize();
+      this.fitToContent();
+    });
   }
 
   public setSelectionFromExternal(compId: string | null, wireId: string | null): void {
     this.selectedCompIds.clear();
     if (compId) this.selectedCompIds.add(compId);
     this.selectedWireId = wireId;
+    this.syncLocateButton();
+  }
+
+  private syncLocateButton(): void {
+    const btn = this.layerEl.querySelector<HTMLButtonElement>('#sch2d-locate-3d');
+    if (btn) btn.classList.toggle('hidden', this.selectedCompIds.size === 0);
+  }
+
+  private syncOptionsUi(): void {
+    const gridSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-grid');
+    const textSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-text');
+    const wireSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-wire');
+    const nodeSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-node');
+    const pChk = this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-params');
+    const nChk = this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-nets');
+    const viChk = this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-vi');
+    const neuChk = this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-neutral');
+
+    if (gridSel) gridSel.value = String(this.prefs.gridStepWorld);
+    if (textSel) textSel.value = String(this.prefs.textSize);
+    if (wireSel) wireSel.value = String(this.prefs.wireWidth);
+    if (nodeSel) nodeSel.value = String(this.prefs.nodeRadius);
+    if (pChk) pChk.checked = this.prefs.showParams;
+    if (nChk) nChk.checked = this.prefs.showNetNames;
+    if (viChk) viChk.checked = this.prefs.showViOverlay;
+    if (neuChk) neuChk.checked = this.prefs.neutralWires;
   }
 
   public resize(): void {
@@ -144,45 +294,291 @@ export class Schematic2DEditor {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  public fitToContent(): void {
+  /**
+   * Computes the unobstructed safe viewport rectangle inside this.layerEl,
+   * respecting expanded left/right sidebars, top launcher/toolbar, bottom dock,
+   * AND any visible docked/floating instrument windows!
+   */
+  private getSafeViewportRect(ignoreObstacles = false): { left: number; top: number; right: number; bottom: number } {
+    if (ignoreObstacles) {
+      return { left: 28, top: 28, right: this.viewW - 28, bottom: this.viewH - 28 };
+    }
+    const base = this.layerEl.getBoundingClientRect();
+    if (base.width <= 0 || base.height <= 0) {
+      return { left: 28, top: 82, right: this.viewW - 28, bottom: this.viewH - 64 };
+    }
+
+    let left = 24;
+    let right = this.viewW - 24;
+    let top = 84;
+    let bottom = this.viewH - 58;
+
+    const root = this.layerEl.closest('#circuit-lab-root') ?? document;
+
+    const leftPanel = root.querySelector<HTMLElement>('#cl-panel-left:not(.collapsed)');
+    if (leftPanel) {
+      const r = leftPanel.getBoundingClientRect();
+      if (r.width > 10 && r.right > base.left) {
+        left = Math.max(left, Math.round(r.right - base.left) + 22);
+      }
+    }
+
+    const rightPanel = root.querySelector<HTMLElement>('#cl-inspector-right:not(.collapsed)');
+    if (rightPanel) {
+      const r = rightPanel.getBoundingClientRect();
+      if (r.width > 10 && r.left < base.right) {
+        right = Math.min(right, Math.round(r.left - base.left) - 22);
+      }
+    }
+
+    const toolbar = this.layerEl.querySelector<HTMLElement>('#sch2d-toolbar');
+    if (toolbar) {
+      const r = toolbar.getBoundingClientRect();
+      if (r.height > 10) {
+        top = Math.max(top, Math.round(r.bottom - base.top) + 18);
+      }
+    }
+
+    const dock = root.querySelector<HTMLElement>('.cl-dock');
+    if (dock) {
+      const r = dock.getBoundingClientRect();
+      if (r.height > 10 && r.top < base.bottom) {
+        bottom = Math.min(bottom, Math.round(r.top - base.top) - 18);
+      }
+    }
+
+    // Account for open visible floating/docked instrument windows without collapsing the viewport
+    const openWins = root.querySelectorAll<HTMLElement>('.inst-win:not(.hidden)');
+    openWins.forEach((win) => {
+      const r = win.getBoundingClientRect();
+      if (r.width < 40 || r.height < 40) return;
+      const wL = r.left - base.left;
+      const wR = r.right - base.left;
+      const wT = r.top - base.top;
+      const wB = r.bottom - base.top;
+      const wCx = (wL + wR) * 0.5;
+      const wCy = (wT + wB) * 0.5;
+      const safeMidX = (left + right) * 0.5;
+      const safeMidY = (top + bottom) * 0.5;
+
+      // Carve from the edge that preserves the largest remaining area
+      const areaIfCarveRight = Math.max(0, (Math.min(right, wL - 16) - left)) * Math.max(0, bottom - top);
+      const areaIfCarveBottom = Math.max(0, right - left) * Math.max(0, (Math.min(bottom, wT - 16) - top));
+      const areaIfCarveLeft = Math.max(0, (right - Math.max(left, wR + 16))) * Math.max(0, bottom - top);
+
+      if (wCx >= safeMidX && areaIfCarveRight >= areaIfCarveBottom && Math.min(right, wL - 16) - left >= 300) {
+        right = Math.min(right, Math.round(wL - 16));
+      } else if (wCy >= safeMidY && Math.min(bottom, wT - 16) - top >= 210) {
+        bottom = Math.min(bottom, Math.round(wT - 16));
+      } else if (wCx < safeMidX && areaIfCarveLeft >= areaIfCarveBottom && right - Math.max(left, wR + 16) >= 300) {
+        left = Math.max(left, Math.round(wR + 16));
+      }
+    });
+
+    if (right - left < 240) {
+      left = 24;
+      right = this.viewW - 24;
+    }
+    if (bottom - top < 180) {
+      top = 80;
+      bottom = this.viewH - 56;
+    }
+
+    return { left, top, right, bottom };
+  }
+
+  public fitToContent(ignoreObstacles = false): void {
     const doc = this.cbs.getDocument();
+    const safe = this.getSafeViewportRect(ignoreObstacles);
+    const safeW = Math.max(200, safe.right - safe.left);
+    const safeH = Math.max(160, safe.bottom - safe.top);
+    const safeCx = (safe.left + safe.right) * 0.5;
+    const safeCy = (safe.top + safe.bottom) * 0.5;
+
     if (doc.components.length === 0) {
       this.zoom = 1.0;
-      this.panX = this.viewW * 0.5;
-      this.panY = this.viewH * 0.5;
+      this.panX = safeCx;
+      this.panY = safeCy;
       return;
     }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
     for (const c of doc.components) {
       const px = c.position[0] * SCALE_WORLD_TO_PX;
       const py = c.position[2] * SCALE_WORLD_TO_PX;
       minX = Math.min(minX, px - 68);
       maxX = Math.max(maxX, px + 68);
       minY = Math.min(minY, py - 56);
-      maxY = Math.max(maxY, py + 56);
+      maxY = Math.max(maxY, py + 58);
+
+      const def = COMPONENT_CATALOG[c.type];
+      if (def) {
+        for (const p of def.pins) {
+          const pt = this.getPinWorldPt(c, p.id);
+          if (!pt) continue;
+          minX = Math.min(minX, pt.x - 28);
+          maxX = Math.max(maxX, pt.x + 48);
+          minY = Math.min(minY, pt.y - 24);
+          maxY = Math.max(maxY, pt.y + 24);
+        }
+      }
     }
-    const spanW = Math.max(260, maxX - minX);
-    const spanH = Math.max(200, maxY - minY);
-    this.zoom = Math.max(0.45, Math.min(1.45, Math.min((this.viewW - 120) / spanW, (this.viewH - 130) / spanH)));
+
+    // Include routed orthogonal wire extents so outer rails are never clipped
+    const segs = this.buildOrthogonalSegments(doc, this.cbs.getSnapshot());
+    for (const s of segs) {
+      minX = Math.min(minX, s.a.x - 16, s.b.x - 16);
+      maxX = Math.max(maxX, s.a.x + 16, s.b.x + 16);
+      minY = Math.min(minY, s.a.y - 16, s.b.y - 16);
+      maxY = Math.max(maxY, s.a.y + 16, s.b.y + 16);
+    }
+
+    const spanW = Math.max(220, maxX - minX);
+    const spanH = Math.max(170, maxY - minY);
+    const padX = 28;
+    const padY = 24;
+    const fitZoom = Math.min((safeW - padX * 2) / spanW, (safeH - padY * 2) / spanH);
+    this.zoom = Math.max(0.38, Math.min(1.38, fitZoom));
+
     const cx = (minX + maxX) * 0.5;
     const cy = (minY + maxY) * 0.5;
-    this.panX = this.viewW * 0.5 - cx * this.zoom;
-    this.panY = this.viewH * 0.5 - cy * this.zoom + 16;
+    this.panX = safeCx - cx * this.zoom;
+    this.panY = safeCy - cy * this.zoom;
+  }
+
+  /**
+   * User-triggered Undoable Topological Auto-Layout (V3.2):
+   * - Power sources along top rail
+   * - Ground along bottom rail
+   * - Signal flow left -> right (Inputs -> Bias/Input Network -> Active Stage -> Load/Output)
+   * Always records an Undo snapshot first so the user can Ctrl+Z cleanly.
+   */
+  public autoLayoutCircuit(): void {
+    const doc = this.cbs.getDocument();
+    if (doc.components.length === 0) return;
+
+    this.cbs.onDocumentMutated(true); // Record undo BEFORE mutating!
+
+    const topRail: PlacedComponent[] = [];
+    const bottomRail: PlacedComponent[] = [];
+    const colInputs: PlacedComponent[] = [];
+    const colPre: PlacedComponent[] = [];
+    const colActive: PlacedComponent[] = [];
+    const colPost: PlacedComponent[] = [];
+    const colOutputs: PlacedComponent[] = [];
+
+    const powerTypes = new Set(['dc_source', 'battery', 'bench_psu', 'regulator']);
+    const inputTypes = new Set(['ac_source', 'sig_gen', 'switch', 'pushbutton', 'potentiometer', 'thermistor', 'ldr', 'photodiode']);
+    const activeTypes = new Set(['lm358', 'comparator', 'npn', 'pnp', 'nmos', 'pmos', 'ne555', 'logic_gate', 'mcu', 'can_transceiver', 'bridge_rectifier', 'relay']);
+    const outputTypes = new Set(['led', 'dc_motor', 'zener']);
+
+    // Build adjacency map to classify passive resistors/caps relative to active stages
+    const adj = new Map<string, Set<string>>();
+    const compById = new Map<string, PlacedComponent>();
+    for (const c of doc.components) {
+      compById.set(c.id, c);
+      adj.set(c.id, new Set());
+    }
+    for (const w of doc.wires) {
+      if (w.from.kind === 'pin' && w.to.kind === 'pin' && w.from.componentId && w.to.componentId) {
+        adj.get(w.from.componentId)?.add(w.to.componentId);
+        adj.get(w.to.componentId)?.add(w.from.componentId);
+      }
+    }
+
+    const activeIds = new Set(doc.components.filter((c) => activeTypes.has(c.type)).map((c) => c.id));
+    const outputIds = new Set(doc.components.filter((c) => outputTypes.has(c.type)).map((c) => c.id));
+
+    for (const c of doc.components) {
+      if (c.type === 'ground') {
+        bottomRail.push(c);
+      } else if (powerTypes.has(c.type)) {
+        topRail.push(c);
+      } else if (inputTypes.has(c.type)) {
+        colInputs.push(c);
+      } else if (activeTypes.has(c.type)) {
+        colActive.push(c);
+      } else if (outputTypes.has(c.type)) {
+        colOutputs.push(c);
+      } else {
+        // Passive components: decide left-of-active vs right-of-active by neighbors & current X
+        const nbrs = adj.get(c.id) ?? new Set<string>();
+        const touchesOutput = Array.from(nbrs).some((id) => outputIds.has(id));
+        const touchesInput = Array.from(nbrs).some((id) => {
+          const nc = compById.get(id);
+          return nc ? inputTypes.has(nc.type) : false;
+        });
+        if (touchesOutput && !touchesInput) {
+          colPost.push(c);
+        } else if (touchesInput || activeIds.size > 0 && c.position[0] <= 0.25) {
+          colPre.push(c);
+        } else if (activeIds.size === 0) {
+          colPre.push(c);
+        } else {
+          colPost.push(c);
+        }
+      }
+    }
+
+    const snap = (v: number) => Math.round(v / 0.5) * 0.5;
+    const placeRow = (arr: PlacedComponent[], z: number, spacing = 2.0) => {
+      const startX = -((arr.length - 1) * spacing) * 0.5;
+      arr.forEach((c, i) => {
+        c.position[0] = Math.max(-4.5, Math.min(4.5, snap(startX + i * spacing)));
+        c.position[2] = snap(z);
+        c.rotationY = 0;
+      });
+    };
+
+    const nonEmptyCols = [colInputs, colPre, colActive, colPost, colOutputs].filter((col) => col.length > 0);
+    const colSpacing = nonEmptyCols.length > 1 ? Math.min(2.1, 7.6 / (nonEmptyCols.length - 1)) : 0;
+    const colStartX = -((nonEmptyCols.length - 1) * colSpacing) * 0.5;
+
+    nonEmptyCols.forEach((col, cIdx) => {
+      const x = Math.max(-4.5, Math.min(4.5, snap(colStartX + cIdx * colSpacing)));
+      const rowSpacing = col.length > 2 ? 1.15 : 1.35;
+      const startZ = -((col.length - 1) * rowSpacing) * 0.5;
+      col.forEach((c, rIdx) => {
+        c.position[0] = x;
+        c.position[2] = Math.max(-1.25, Math.min(1.25, snap(startZ + rIdx * rowSpacing)));
+        c.rotationY = 0;
+      });
+    });
+
+    placeRow(topRail, -2.0, 2.2);
+    placeRow(bottomRail, 2.0, 2.0);
+
+    this.cbs.onDocumentMutated(false);
+    this.fitToContent();
+    const st = this.layerEl.querySelector('#sch2d-status');
+    if (st) st.textContent = '已按拓扑流向自动整理（可按 Ctrl+Z 撤销恢复原布局）';
   }
 
   /** Renders a clean light-background schematic snapshot PNG for PDF reports */
   public exportPngDataUrl(): string {
     const off = document.createElement('canvas');
-    off.width = 920;
-    off.height = 520;
+    off.width = 960;
+    off.height = 540;
     const ctx = off.getContext('2d')!;
-    const prevW = this.viewW, prevH = this.viewH, prevZ = this.zoom, prevPX = this.panX, prevPY = this.panY;
+    const prevW = this.viewW;
+    const prevH = this.viewH;
+    const prevZ = this.zoom;
+    const prevPX = this.panX;
+    const prevPY = this.panY;
     this.viewW = off.width;
     this.viewH = off.height;
-    this.fitToContent();
+    this.fitToContent(true);
     this.renderToContext(ctx, off.width, off.height, true);
     const url = off.toDataURL('image/png');
-    this.viewW = prevW; this.viewH = prevH; this.zoom = prevZ; this.panX = prevPX; this.panY = prevPY;
+    this.viewW = prevW;
+    this.viewH = prevH;
+    this.zoom = prevZ;
+    this.panX = prevPX;
+    this.panY = prevPY;
     return url;
   }
 
@@ -224,7 +620,7 @@ export class Schematic2DEditor {
         const pt = this.getPinWorldPt(comp, p.id);
         if (!pt) continue;
         const d = Math.hypot(pt.x - worldPt.x, pt.y - worldPt.y);
-        if (d <= radius / Math.max(0.6, this.zoom) && (!best || d < best.d)) {
+        if (d <= radius / Math.max(0.55, this.zoom) && (!best || d < best.d)) {
           best = { compId: comp.id, pinId: p.id, x: pt.x, y: pt.y, label: `${comp.label}.${p.label}`, d };
         }
       }
@@ -245,33 +641,144 @@ export class Schematic2DEditor {
     return null;
   }
 
+  /**
+   * Builds obstacle-avoiding orthogonal Manhattan wire segments so wires never slash through
+   * unrelated component symbol bodies!
+   */
   private buildOrthogonalSegments(doc: CircuitDocument, snap: SimulationSnapshot | null): Seg[] {
     const segs: Seg[] = [];
-    const wireIndexOffset = new Map<string, number>();
+    const compBoxes: Box[] = doc.components.map((c) => {
+      const cx = c.position[0] * SCALE_WORLD_TO_PX;
+      const cy = c.position[2] * SCALE_WORLD_TO_PX;
+      return { x1: cx - 28, y1: cy - 20, x2: cx + 28, y2: cy + 20, compId: c.id };
+    });
+
+    const countHits = (pts: Pt[], ignoreA?: string, ignoreB?: string): number => {
+      let hits = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        for (const box of compBoxes) {
+          if (box.compId === ignoreA || box.compId === ignoreB) continue;
+          if (segIntersectsBox(pts[i], pts[i + 1], box)) hits++;
+        }
+      }
+      return hits;
+    };
+
+    const pathLen = (pts: Pt[]): number => {
+      let len = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        len += Math.hypot(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+      }
+      return len;
+    };
+
     doc.wires.forEach((w: WireSegment, idx: number) => {
       const a = this.resolveEndpointWorld(doc, w.from);
       const b = this.resolveEndpointWorld(doc, w.to);
       if (!a || !b) return;
+
       const ws = snap?.wires.get(w.id);
       const nId = snap?.endpointToNode.get(endpointKey(w.from));
       const cur = ws?.current ?? 0;
+      const laneShift = ((idx % 5) - 2) * 9;
+      const ignoreA = w.from.componentId;
+      const ignoreB = w.to.componentId;
 
-      const laneShift = ((idx % 5) - 2) * 8;
-      wireIndexOffset.set(w.id, laneShift);
+      const candidates: Pt[][] = [];
 
       if (Math.abs(a.x - b.x) < 4 || Math.abs(a.y - b.y) < 4) {
-        segs.push({ a, b, wireId: w.id, nodeId: nId, color: w.color, current: cur, horiz: Math.abs(a.y - b.y) < 4 });
+        candidates.push([a, b]);
+        // Detour candidates if a straight horizontal/vertical wire cuts through a middle component
+        const offset = 36 + Math.abs(laneShift);
+        if (Math.abs(a.y - b.y) < 4) {
+          candidates.push([a, { x: a.x, y: a.y - offset }, { x: b.x, y: a.y - offset }, b]);
+          candidates.push([a, { x: a.x, y: a.y + offset }, { x: b.x, y: a.y + offset }, b]);
+        } else {
+          candidates.push([a, { x: a.x - offset, y: a.y }, { x: a.x - offset, y: b.y }, b]);
+          candidates.push([a, { x: a.x + offset, y: a.y }, { x: a.x + offset, y: b.y }, b]);
+        }
       } else {
-        // Orthogonal 3-segment Manhattan bus avoiding direct body center overlap
         const midX = (a.x + b.x) * 0.5 + laneShift;
-        const p1 = { x: midX, y: a.y };
-        const p2 = { x: midX, y: b.y };
-        segs.push({ a, b: p1, wireId: w.id, nodeId: nId, color: w.color, current: cur, horiz: true });
-        segs.push({ a: p1, b: p2, wireId: w.id, nodeId: nId, color: w.color, current: cur, horiz: false });
-        segs.push({ a: p2, b, wireId: w.id, nodeId: nId, color: w.color, current: cur, horiz: true });
+        const midY = (a.y + b.y) * 0.5 + laneShift;
+        candidates.push([a, { x: midX, y: a.y }, { x: midX, y: b.y }, b]);
+        candidates.push([a, { x: a.x, y: midY }, { x: b.x, y: midY }, b]);
+        candidates.push([a, { x: b.x, y: a.y }, b]);
+        candidates.push([a, { x: a.x, y: b.y }, b]);
+        const highY = Math.min(a.y, b.y) - 38 - (idx % 3) * 10;
+        const lowY = Math.max(a.y, b.y) + 38 + (idx % 3) * 10;
+        candidates.push([a, { x: a.x, y: highY }, { x: b.x, y: highY }, b]);
+        candidates.push([a, { x: a.x, y: lowY }, { x: b.x, y: lowY }, b]);
+      }
+
+      let bestPts = candidates[0];
+      let bestScore = Infinity;
+      for (const pts of candidates) {
+        const hits = countHits(pts, ignoreA, ignoreB);
+        const bends = Math.max(0, pts.length - 2);
+        const score = hits * 1200 + bends * 14 + pathLen(pts) * 0.08;
+        if (score < bestScore) {
+          bestScore = score;
+          bestPts = pts;
+        }
+      }
+
+      for (let k = 0; k < bestPts.length - 1; k++) {
+        const p1 = bestPts[k];
+        const p2 = bestPts[k + 1];
+        if (Math.hypot(p2.x - p1.x, p2.y - p1.y) < 0.5) continue;
+        segs.push({
+          a: p1,
+          b: p2,
+          wireId: w.id,
+          nodeId: nId,
+          color: w.color,
+          current: cur,
+          horiz: Math.abs(p1.y - p2.y) <= Math.abs(p1.x - p2.x),
+        });
       }
     });
     return segs;
+  }
+
+  private resolveWireStrokeColor(
+    seg: Seg,
+    isSel: boolean,
+    isLight: boolean,
+    accent: string,
+    snap: SimulationSnapshot | null
+  ): string {
+    if (isSel) return accent;
+    const mode = this.cbs.getAnalysisMode?.() ?? 'normal';
+
+    if (mode === 'node_voltage' && seg.nodeId !== undefined) {
+      const v = snap?.nodeVoltages.get(seg.nodeId) ?? 0;
+      if (seg.nodeId === 0 || Math.abs(v) < 0.05) return isLight ? '#475569' : '#64748B';
+      if (v > 6) return '#E46767';
+      if (v > 2.5) return '#E5A54B';
+      if (v > 0) return '#58BE92';
+      return '#56A8F5';
+    }
+    if (mode === 'current_flow') {
+      const absI = Math.abs(seg.current);
+      if (absI < 0.0001) return isLight ? '#94A3B8' : '#4B5563';
+      if (absI > 0.05) return '#E46767';
+      if (absI > 0.005) return '#E5A54B';
+      return '#58BE92';
+    }
+
+    if (this.prefs.neutralWires) {
+      // High-contrast neutral industrial CAD wire color (WCAG AA compliant in both themes!)
+      return isLight ? '#334155' : '#9AA8B8';
+    }
+
+    // Even if user disables neutral wires, lift near-black wires so they are never invisible on dark bg
+    if (!isLight && (seg.color === '#1e293b' || seg.color === '#0f172a' || seg.color === '#000000')) {
+      return '#7F8E9F';
+    }
+    if (isLight && (seg.color === '#f8fafc' || seg.color === '#ffffff')) {
+      return '#475569';
+    }
+    return seg.color;
   }
 
   private findWireAt(worldPt: Pt): string | null {
@@ -313,6 +820,7 @@ export class Schematic2DEditor {
     });
     this.cbs.onPasteComponents(clones);
     this.selectedCompIds = new Set(clones.map((c) => c.id));
+    this.syncLocateButton();
     if (clones[0]) this.cbs.onSelectComponent(clones[0].id);
   }
 
@@ -324,10 +832,52 @@ export class Schematic2DEditor {
       this.zoom = Math.max(0.35, this.zoom / 1.18);
     });
     this.layerEl.querySelector('#sch2d-fit')?.addEventListener('click', () => this.fitToContent());
+    this.layerEl.querySelector('#sch2d-auto-layout')?.addEventListener('click', () => this.autoLayoutCircuit());
     this.layerEl.querySelector('#sch2d-copy')?.addEventListener('click', () => this.copySelected());
     this.layerEl.querySelector('#sch2d-paste')?.addEventListener('click', () => this.pasteClipboard());
+    this.layerEl.querySelector('#sch2d-locate-3d')?.addEventListener('click', () => {
+      const first = Array.from(this.selectedCompIds)[0];
+      if (first) this.cbs.onFocusIn3D?.(first);
+    });
+
+    const optsPop = this.layerEl.querySelector<HTMLElement>('#sch2d-opts-pop');
+    this.layerEl.querySelector('#sch2d-opts-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      optsPop?.classList.toggle('hidden');
+    });
+
+    const updatePrefs = () => {
+      const gridSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-grid');
+      const textSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-text');
+      const wireSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-wire');
+      const nodeSel = this.layerEl.querySelector<HTMLSelectElement>('#sch2d-opt-node');
+      this.prefs = {
+        gridStepWorld: (Number(gridSel?.value) === 0.5 ? 0.5 : 0.25) as 0.25 | 0.5,
+        textSize: (Number(textSel?.value) === 10 ? 10 : Number(textSel?.value) === 14 ? 14 : 12) as 10 | 12 | 14,
+        wireWidth: (Number(wireSel?.value) === 1.6 ? 1.6 : Number(wireSel?.value) === 3 ? 3.0 : 2.2) as 1.6 | 2.2 | 3.0,
+        nodeRadius: (Number(nodeSel?.value) === 3.2 ? 3.2 : Number(nodeSel?.value) === 6 ? 6.0 : 4.5) as 3.2 | 4.5 | 6.0,
+        showParams: Boolean(this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-params')?.checked),
+        showNetNames: Boolean(this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-nets')?.checked),
+        showViOverlay: Boolean(this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-vi')?.checked),
+        neutralWires: Boolean(this.layerEl.querySelector<HTMLInputElement>('#sch2d-opt-neutral')?.checked),
+      };
+      saveSch2DPrefs(this.prefs);
+    };
+    optsPop?.addEventListener('change', updatePrefs);
 
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.canvas.addEventListener('dblclick', (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      const wp = this.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+      const compHit = this.findCompAt(wp);
+      if (compHit) {
+        this.cbs.onSelectComponent(compHit.id);
+        this.cbs.onFocusIn3D?.(compHit.id);
+      } else {
+        this.fitToContent();
+      }
+    });
 
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -336,12 +886,13 @@ export class Schematic2DEditor {
       const sy = e.clientY - rect.top;
       const before = this.screenToWorld(sx, sy);
       const factor = e.deltaY < 0 ? 1.12 : 0.89;
-      this.zoom = Math.max(0.35, Math.min(2.8, this.zoom * factor));
+      this.zoom = Math.max(0.32, Math.min(2.8, this.zoom * factor));
       this.panX = sx - before.x * this.zoom;
       this.panY = sy - before.y * this.zoom;
     }, { passive: false });
 
     this.canvas.addEventListener('pointerdown', (e) => {
+      optsPop?.classList.add('hidden');
       const rect = this.canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
@@ -357,7 +908,6 @@ export class Schematic2DEditor {
       }
       if (e.button !== 0) return;
 
-      // 1. Pin hit -> probe attach OR orthogonal wiring!
       const pinHit = this.findPinAt(wp, 18);
       if (pinHit) {
         const ep: WireEndpoint = { kind: 'pin', componentId: pinHit.compId, pinId: pinHit.pinId };
@@ -376,7 +926,6 @@ export class Schematic2DEditor {
         return;
       }
 
-      // 2. Component hit -> select / multi-select & drag move!
       const compHit = this.findCompAt(wp);
       if (compHit) {
         if (e.shiftKey) {
@@ -387,6 +936,7 @@ export class Schematic2DEditor {
           this.selectedCompIds.add(compHit.id);
         }
         this.selectedWireId = null;
+        this.syncLocateButton();
         this.cbs.onSelectComponent(compHit.id);
         this.draggingMode = 'move';
         this.hasDraggedMove = false;
@@ -401,18 +951,18 @@ export class Schematic2DEditor {
         return;
       }
 
-      // 3. Wire hit -> select wire (double-click or inspect)
       const wireHit = this.findWireAt(wp);
       if (wireHit) {
         this.selectedCompIds.clear();
         this.selectedWireId = wireHit;
+        this.syncLocateButton();
         this.cbs.onSelectWire(wireHit);
         return;
       }
 
-      // 4. Empty grid -> start marquee box-selection!
       if (!e.shiftKey) this.selectedCompIds.clear();
       this.selectedWireId = null;
+      this.syncLocateButton();
       this.cbs.onSelectComponent(null);
       this.draggingMode = 'marquee';
       this.dragStartWorld = wp;
@@ -437,6 +987,7 @@ export class Schematic2DEditor {
       if (this.draggingMode === 'move') {
         const dxW = (wp.x - this.dragStartWorld.x) / SCALE_WORLD_TO_PX;
         const dzW = (wp.y - this.dragStartWorld.y) / SCALE_WORLD_TO_PX;
+        const step = this.prefs.gridStepWorld;
         if (Math.hypot(dxW, dzW) > 0.05) {
           if (!this.hasDraggedMove) {
             this.hasDraggedMove = true;
@@ -446,8 +997,8 @@ export class Schematic2DEditor {
           for (const [id, [ix, iz]] of this.dragInitPositions) {
             const c = doc.components.find((x) => x.id === id);
             if (!c) continue;
-            c.position[0] = Math.max(-5.6, Math.min(5.6, Math.round((ix + dxW) / 0.25) * 0.25));
-            c.position[2] = Math.max(-2.9, Math.min(2.9, Math.round((iz + dzW) / 0.25) * 0.25));
+            c.position[0] = Math.max(-5.6, Math.min(5.6, Math.round((ix + dxW) / step) * step));
+            c.position[2] = Math.max(-2.9, Math.min(2.9, Math.round((iz + dzW) / step) * step));
           }
           this.cbs.onDocumentMutated(false);
         }
@@ -477,6 +1028,7 @@ export class Schematic2DEditor {
               this.selectedCompIds.add(c.id);
             }
           }
+          this.syncLocateButton();
           const first = Array.from(this.selectedCompIds)[0] ?? null;
           this.cbs.onSelectComponent(first);
         }
@@ -488,7 +1040,7 @@ export class Schematic2DEditor {
     this.canvas.addEventListener('pointercancel', endPointer);
 
     window.addEventListener('resize', () => {
-      if (this.active) this.resize();
+      if (this.active) this.scheduleFitToContent();
     });
 
     window.addEventListener('keydown', (e) => {
@@ -497,6 +1049,7 @@ export class Schematic2DEditor {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.key === 'Escape') {
         this.pendingWireStart = null;
+        optsPop?.classList.add('hidden');
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
         e.preventDefault();
         this.copySelected();
@@ -517,6 +1070,7 @@ export class Schematic2DEditor {
           );
           this.selectedCompIds.clear();
           this.selectedWireId = null;
+          this.syncLocateButton();
         }
       }
     });
@@ -528,7 +1082,7 @@ export class Schematic2DEditor {
       this.rafId = requestAnimationFrame(tick);
       const dt = Math.min((now - this.lastTs) / 1000, 0.05);
       this.lastTs = now;
-      this.animPhase = (this.animPhase + dt * 0.9) % 1;
+      this.animPhase = (this.animPhase + dt * 0.85) % 1;
       const isLight = document.documentElement.dataset.theme === 'light';
       this.renderToContext(this.ctx, this.viewW, this.viewH, isLight);
     };
@@ -536,11 +1090,11 @@ export class Schematic2DEditor {
   }
 
   private renderToContext(ctx: CanvasRenderingContext2D, W: number, H: number, isLight: boolean): void {
-    const bg = isLight ? '#F6F8FA' : '#101214';
-    const gridCol = isLight ? 'rgba(15, 23, 42, 0.06)' : 'rgba(255, 255, 255, 0.045)';
-    const gridMajor = isLight ? 'rgba(15, 23, 42, 0.11)' : 'rgba(255, 255, 255, 0.09)';
-    const fg = isLight ? '#15191F' : '#E8EAED';
-    const muted = isLight ? '#5A6572' : '#929BA5';
+    const bg = isLight ? '#F7F9FB' : '#111417';
+    const gridCol = isLight ? 'rgba(15, 23, 42, 0.055)' : 'rgba(255, 255, 255, 0.04)';
+    const gridMajor = isLight ? 'rgba(15, 23, 42, 0.11)' : 'rgba(255, 255, 255, 0.085)';
+    const fg = isLight ? '#15191F' : '#ECEFF3';
+    const muted = isLight ? '#52606D' : '#9AA5B1';
     const accent = isLight ? '#1C6ED5' : '#56A8F5';
     const okCol = isLight ? '#1D8A5C' : '#58BE92';
 
@@ -548,7 +1102,7 @@ export class Schematic2DEditor {
     ctx.fillRect(0, 0, W, H);
 
     // 1. Crisp CAD Schematic Grid
-    const step = 0.25 * SCALE_WORLD_TO_PX * this.zoom;
+    const step = this.prefs.gridStepWorld * SCALE_WORLD_TO_PX * this.zoom;
     if (step >= 7) {
       const startX = ((this.panX % step) + step) % step;
       const startY = ((this.panY % step) + step) % step;
@@ -574,20 +1128,30 @@ export class Schematic2DEditor {
     ctx.translate(this.panX, this.panY);
     ctx.scale(this.zoom, this.zoom);
 
-    // 2. Orthogonal Manhattan Wires + Non-Connected Crossing Bridge Arcs + Junction Dots
+    // Seed collision boxes with component bodies + designators so net labels never overlap them
+    const occupiedBoxes: Box[] = doc.components.map((c) => {
+      const cx = c.position[0] * SCALE_WORLD_TO_PX;
+      const cy = c.position[2] * SCALE_WORLD_TO_PX;
+      return { x1: cx - 42, y1: cy - 46, x2: cx + 42, y2: cy + 48 };
+    });
+
+    // 2. Obstacle-Avoiding Orthogonal Wires + Bridge Hop Arcs + Junction Dots
     const segs = this.buildOrthogonalSegments(doc, snap);
 
-    // Detect non-connected orthogonal crossings (different nodeIds -> draw small hop bridge!)
     const crossings: { x: number; y: number; segIdx: number }[] = [];
     for (let i = 0; i < segs.length; i++) {
       const h = segs[i];
       if (!h.horiz) continue;
-      const hx1 = Math.min(h.a.x, h.b.x), hx2 = Math.max(h.a.x, h.b.x), hy = h.a.y;
+      const hx1 = Math.min(h.a.x, h.b.x);
+      const hx2 = Math.max(h.a.x, h.b.x);
+      const hy = h.a.y;
       for (let j = 0; j < segs.length; j++) {
         const v = segs[j];
         if (v.horiz || v.wireId === h.wireId) continue;
-        if (v.nodeId !== undefined && v.nodeId === h.nodeId) continue; // Same net -> junction, not hop
-        const vx = v.a.x, vy1 = Math.min(v.a.y, v.b.y), vy2 = Math.max(v.a.y, v.b.y);
+        if (v.nodeId !== undefined && v.nodeId === h.nodeId) continue;
+        const vx = v.a.x;
+        const vy1 = Math.min(v.a.y, v.b.y);
+        const vy2 = Math.max(v.a.y, v.b.y);
         if (vx > hx1 + 8 && vx < hx2 - 8 && hy > vy1 + 8 && hy < vy2 - 8) {
           crossings.push({ x: vx, y: hy, segIdx: i });
         }
@@ -597,45 +1161,53 @@ export class Schematic2DEditor {
     for (let i = 0; i < segs.length; i++) {
       const s = segs[i];
       const isSel = s.wireId === this.selectedWireId;
-      ctx.strokeStyle = isSel ? accent : (isLight && s.color === '#1e293b' ? '#2c3540' : s.color);
-      ctx.lineWidth = isSel ? 3.2 : 2.1;
+      const stroke = this.resolveWireStrokeColor(s, isSel, isLight, accent, snap);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = isSel ? this.prefs.wireWidth + 1.2 : this.prefs.wireWidth;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(s.a.x, s.a.y);
       ctx.lineTo(s.b.x, s.b.y);
       ctx.stroke();
 
-      // Current / Electron flow arrows on active branches
-      if (Math.abs(s.current) > 0.0005) {
+      // Current / Electron flow dots (cleanly scaled to current magnitude, stops when I ≈ 0)
+      if (Math.abs(s.current) > 0.00025) {
         const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-        if (len > 24) {
+        if (len > 26) {
           const dir = s.current >= 0 ? 1 : -1;
+          const speedBoost = Math.min(1.8, 0.65 + Math.log10(1 + Math.abs(s.current) * 600) * 0.45);
+          const phase = (this.animPhase * speedBoost) % 1;
           const drawDot = (tNorm: number, col: string) => {
             const px = s.a.x + (s.b.x - s.a.x) * tNorm;
             const py = s.a.y + (s.b.y - s.a.y) * tNorm;
             ctx.fillStyle = col;
-            ctx.beginPath(); ctx.arc(px, py, 3.1, 0, Math.PI * 2); ctx.fill();
+            ctx.beginPath();
+            ctx.arc(px, py, 3.0, 0, Math.PI * 2);
+            ctx.fill();
           };
-          const tConv = dir > 0 ? this.animPhase : 1 - this.animPhase;
+          const tConv = dir > 0 ? phase : 1 - phase;
           if (flowMode === 'conventional' || flowMode === 'both') drawDot(tConv, '#E5A54B');
           if (flowMode === 'electron' || flowMode === 'both') drawDot(1 - tConv, accent);
         }
       }
     }
 
-    // Draw bridge hop arcs at non-connected wire crossings
+    // Bridge hop arcs matching resolved wire stroke color!
     for (const cr of crossings) {
       ctx.fillStyle = bg;
-      ctx.beginPath(); ctx.arc(cr.x, cr.y, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath();
+      ctx.arc(cr.x, cr.y, 5.8, 0, Math.PI * 2);
+      ctx.fill();
       const s = segs[cr.segIdx];
-      ctx.strokeStyle = s.wireId === this.selectedWireId ? accent : s.color;
-      ctx.lineWidth = 2.0;
+      const isSel = s.wireId === this.selectedWireId;
+      ctx.strokeStyle = this.resolveWireStrokeColor(s, isSel, isLight, accent, snap);
+      ctx.lineWidth = isSel ? this.prefs.wireWidth + 1.0 : this.prefs.wireWidth;
       ctx.beginPath();
       ctx.arc(cr.x, cr.y, 5.5, Math.PI, 0, false);
       ctx.stroke();
     }
 
-    // Draw electrical junction dots where >=3 wire endpoints meet on the same pin
+    // Electrical junction dots & collision-avoided Net / Voltage labels
     const epCounts = new Map<string, { pt: Pt; count: number; nodeId: number | undefined }>();
     for (const w of doc.wires) {
       for (const ep of [w.from, w.to]) {
@@ -647,23 +1219,70 @@ export class Schematic2DEditor {
         epCounts.set(k, { pt, count: (prev?.count ?? 0) + 1, nodeId: nId });
       }
     }
+
+    const labelFontSize = Math.max(9.5, this.prefs.textSize - 1.5);
     const labeledNodes = new Set<number>();
     for (const { pt, count, nodeId } of epCounts.values()) {
       if (count >= 2) {
         ctx.fillStyle = okCol;
-        ctx.beginPath(); ctx.arc(pt.x, pt.y, 4.2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, this.prefs.nodeRadius, 0, Math.PI * 2);
+        ctx.fill();
       }
-      if (nodeId !== undefined && !labeledNodes.has(nodeId)) {
+      if ((this.prefs.showNetNames || this.prefs.showViOverlay) && nodeId !== undefined && !labeledNodes.has(nodeId)) {
         labeledNodes.add(nodeId);
         const vVal = snap?.nodeVoltages.get(nodeId);
-        const tag = nodeId === 0 ? 'GND' : vVal !== undefined ? `N${nodeId} ${vVal.toFixed(1)}V` : `N${nodeId}`;
-        ctx.font = '600 9.5px var(--font-mono), monospace';
-        ctx.fillStyle = nodeId === 0 ? muted : accent;
-        ctx.fillText(tag, pt.x + 7, pt.y - 7);
+        let tag = '';
+        if (nodeId === 0) {
+          tag = this.prefs.showNetNames ? 'GND' : '';
+        } else {
+          const parts: string[] = [];
+          if (this.prefs.showNetNames) parts.push(`N${nodeId}`);
+          if (this.prefs.showViOverlay && vVal !== undefined) parts.push(`${vVal.toFixed(2)}V`);
+          tag = parts.join(' ');
+        }
+        if (tag) {
+          ctx.font = `600 ${labelFontSize}px var(--font-mono), monospace`;
+          const tw = ctx.measureText(tag).width + 8;
+          const th = labelFontSize + 5;
+          const offsets: [number, number][] = [
+            [8, -th - 5],
+            [-tw - 8, -th - 5],
+            [8, 6],
+            [-tw - 8, 6],
+            [10, -th * 0.5],
+            [-tw - 10, -th * 0.5],
+          ];
+          let chosenX = pt.x + 8;
+          let chosenY = pt.y - th - 5;
+          for (const [ox, oy] of offsets) {
+            const box: Box = { x1: pt.x + ox, y1: pt.y + oy, x2: pt.x + ox + tw, y2: pt.y + oy + th };
+            if (!occupiedBoxes.some((b) => boxesOverlap(b, box))) {
+              chosenX = box.x1;
+              chosenY = box.y1;
+              occupiedBoxes.push(box);
+              break;
+            }
+          }
+          // Subtle pill backdrop for crisp legibility over grid/wires
+          ctx.fillStyle = isLight ? 'rgba(247, 249, 251, 0.9)' : 'rgba(17, 20, 23, 0.88)';
+          ctx.fillRect(chosenX, chosenY, tw, th);
+          ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.1)';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(chosenX, chosenY, tw, th);
+          ctx.fillStyle = nodeId === 0 ? muted : accent;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(tag, chosenX + 4, chosenY + th * 0.5 + 0.5);
+          ctx.textBaseline = 'alphabetic';
+        }
       }
     }
 
-    // 3. Draw All Standard Schematic Symbols + Reference Designators + Parameters + Pins
+    // 3. Draw Standard IEC Schematic Symbols + Designators + Live Values + Pins
+    const titleSize = this.prefs.textSize;
+    const paramSize = Math.max(9.5, this.prefs.textSize - 1.5);
+
     for (const comp of doc.components) {
       const def = COMPONENT_CATALOG[comp.type];
       if (!def) continue;
@@ -675,36 +1294,39 @@ export class Schematic2DEditor {
       ctx.save();
       ctx.translate(cx, cy);
       if (isSel) {
-        ctx.fillStyle = isLight ? 'rgba(28, 110, 213, 0.08)' : 'rgba(86, 168, 245, 0.11)';
+        ctx.fillStyle = isLight ? 'rgba(28, 110, 213, 0.08)' : 'rgba(86, 168, 245, 0.12)';
         ctx.strokeStyle = accent;
-        ctx.lineWidth = 1.4;
+        ctx.lineWidth = 1.5;
         ctx.setLineDash([4, 3]);
-        ctx.strokeRect(-38, -28, 76, 56);
-        ctx.fillRect(-38, -28, 76, 56);
+        ctx.strokeRect(-40, -30, 80, 60);
+        ctx.fillRect(-40, -30, 80, 60);
         ctx.setLineDash([]);
       }
 
-      // Draw rotated schematic symbol body
+      // Draw rotated symbol body
       ctx.save();
       ctx.rotate(-comp.rotationY);
       this.drawSymbolBody(ctx, comp, fg, accent, okCol, isLight);
       ctx.restore();
 
-      // Reference designator & live parameter value (unrotated for readability!)
-      ctx.font = '600 10.5px var(--font-sans), sans-serif';
+      // Reference designator (always horizontal above symbol)
+      ctx.font = `600 ${titleSize}px var(--font-sans), sans-serif`;
       ctx.fillStyle = fg;
       ctx.textAlign = 'center';
-      ctx.fillText(comp.label, 0, -32);
+      ctx.fillText(comp.label, 0, -31);
 
-      const paramTag = this.formatParamTag(comp, rt?.current);
-      if (paramTag) {
-        ctx.font = '500 9.5px var(--font-mono), monospace';
-        ctx.fillStyle = muted;
-        ctx.fillText(paramTag, 0, 38);
+      // Parameter / current tag below symbol
+      if (this.prefs.showParams || this.prefs.showViOverlay) {
+        const paramTag = this.formatParamTag(comp, this.prefs.showViOverlay ? rt?.current : undefined);
+        if (paramTag) {
+          ctx.font = `500 ${paramSize}px var(--font-mono), monospace`;
+          ctx.fillStyle = muted;
+          ctx.fillText(paramTag, 0, 39);
+        }
       }
       ctx.restore();
 
-      // Draw interactive pins (enlarge on hover!)
+      // Interactive pins (enlarge cleanly on hover)
       for (const p of def.pins) {
         const pt = this.getPinWorldPt(comp, p.id);
         if (!pt) continue;
@@ -713,12 +1335,12 @@ export class Schematic2DEditor {
         ctx.strokeStyle = bg;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, isHot ? 6.5 : 3.8, 0, Math.PI * 2);
+        ctx.arc(pt.x, pt.y, isHot ? this.prefs.nodeRadius + 2.5 : Math.max(3.2, this.prefs.nodeRadius - 0.6), 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
 
         if (isHot || isSel) {
-          ctx.font = '600 9px var(--font-mono), monospace';
+          ctx.font = `600 ${Math.max(9.5, titleSize - 2)}px var(--font-mono), monospace`;
           ctx.fillStyle = isHot ? accent : muted;
           ctx.textAlign = 'left';
           ctx.fillText(p.label, pt.x + 8, pt.y + 3);
@@ -726,12 +1348,12 @@ export class Schematic2DEditor {
       }
     }
 
-    // 4. Live Orthogonal Wire Preview when drawing
+    // 4. Live Orthogonal Wire Preview
     if (this.pendingWireStart) {
       const a = this.pendingWireStart.worldPt;
       const b = this.hoveredPin ? { x: this.hoveredPin.x, y: this.hoveredPin.y } : this.pointerWorld;
-      ctx.strokeStyle = this.cbs.getActiveWireColor();
-      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = this.prefs.wireWidth + 0.4;
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
@@ -760,19 +1382,33 @@ export class Schematic2DEditor {
 
   private formatParamTag(comp: PlacedComponent, currentA?: number): string {
     const p = comp.params;
-    if (comp.type === 'resistor') {
-      const r = Number(p.resistance ?? 330);
-      return r >= 1000 ? `${(r / 1000).toFixed(r % 1000 === 0 ? 0 : 1)}kΩ` : `${r}Ω`;
+    const parts: string[] = [];
+    if (this.prefs.showParams) {
+      if (comp.type === 'resistor') {
+        const r = Number(p.resistance ?? 330);
+        parts.push(r >= 1000 ? `${(r / 1000).toFixed(r % 1000 === 0 ? 0 : 1)}kΩ` : `${r}Ω`);
+      } else if (comp.type === 'capacitor' || comp.type === 'electrolytic_cap') {
+        parts.push(`${p.capacitanceUf ?? 100}μF`);
+      } else if (comp.type === 'inductor') {
+        parts.push(`${p.inductanceMh ?? 10}mH`);
+      } else if (comp.type === 'dc_source' || comp.type === 'battery' || comp.type === 'bench_psu') {
+        parts.push(`${p.voltage ?? 12}V`);
+      } else if (comp.type === 'sig_gen' || comp.type === 'ac_source') {
+        parts.push(`${p.amplitude ?? 2}Vp ${p.frequency ?? 2}Hz`);
+      } else if (comp.type === 'potentiometer') {
+        parts.push(`${p.positionPct ?? 50}%`);
+      } else if (comp.type === 'thermistor') {
+        parts.push(`${p.temperatureC ?? 25}℃`);
+      } else if (comp.type === 'zener') {
+        parts.push(`Vz=${p.vz ?? 5.1}V`);
+      } else if (comp.type === 'logic_gate') {
+        parts.push(String(p.gateType ?? 'AND'));
+      }
     }
-    if (comp.type === 'capacitor' || comp.type === 'electrolytic_cap') return `${p.capacitanceUf ?? 100}μF`;
-    if (comp.type === 'inductor') return `${p.inductanceMh ?? 10}mH`;
-    if (comp.type === 'dc_source' || comp.type === 'battery') return `${p.voltage ?? 12}V DC`;
-    if (comp.type === 'potentiometer') return `${p.positionPct ?? 50}%`;
-    if (comp.type === 'thermistor') return `${p.temperatureC ?? 25}℃`;
-    if (comp.type === 'zener') return `Vz=${p.vz ?? 5.1}V`;
-    if (comp.type === 'logic_gate') return String(p.gateType ?? 'AND');
-    if (currentA !== undefined && Math.abs(currentA) > 1e-4) return `${(currentA * 1000).toFixed(1)}mA`;
-    return '';
+    if (currentA !== undefined && Math.abs(currentA) > 1e-4 && parts.length === 0) {
+      parts.push(`${(currentA * 1000).toFixed(1)}mA`);
+    }
+    return parts.join(' ');
   }
 
   private drawSymbolBody(
@@ -784,8 +1420,8 @@ export class Schematic2DEditor {
     isLight: boolean
   ): void {
     ctx.strokeStyle = fg;
-    ctx.fillStyle = isLight ? '#FFFFFF' : '#171A1D';
-    ctx.lineWidth = 1.8;
+    ctx.fillStyle = isLight ? '#FFFFFF' : '#181C20';
+    ctx.lineWidth = 1.9;
 
     switch (comp.type) {
       case 'resistor':
@@ -795,7 +1431,10 @@ export class Schematic2DEditor {
         ctx.fillRect(-18, -8, 36, 16);
         ctx.strokeRect(-18, -8, 36, 16);
         if (comp.type === 'thermistor') {
-          ctx.beginPath(); ctx.moveTo(-14, 14); ctx.lineTo(14, -14); ctx.moveTo(-18, 14); ctx.lineTo(-14, 14); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(-14, 14); ctx.lineTo(14, -14); ctx.moveTo(-19, 14); ctx.lineTo(-14, 14); ctx.stroke();
+        } else if (comp.type === 'ldr') {
+          ctx.strokeStyle = accent;
+          ctx.beginPath(); ctx.moveTo(-12, -20); ctx.lineTo(-4, -12); ctx.moveTo(-3, -20); ctx.lineTo(5, -12); ctx.stroke();
         }
         break;
 
@@ -815,7 +1454,7 @@ export class Schematic2DEditor {
         ctx.moveTo(5, -14); ctx.lineTo(5, 14);
         ctx.stroke();
         if (comp.type === 'electrolytic_cap') {
-          ctx.font = '700 11px monospace'; ctx.fillStyle = fg; ctx.fillText('+', -14, -8);
+          ctx.font = '700 11px monospace'; ctx.fillStyle = fg; ctx.textAlign = 'center'; ctx.fillText('+', -13, -7);
         }
         break;
 
@@ -837,31 +1476,55 @@ export class Schematic2DEditor {
           ctx.beginPath(); ctx.moveTo(10, -11); ctx.lineTo(14, -14); ctx.moveTo(10, 11); ctx.lineTo(6, 14); ctx.stroke();
         } else if (comp.type === 'led') {
           ctx.strokeStyle = okCol;
-          ctx.beginPath(); ctx.moveTo(2, -13); ctx.lineTo(9, -20); ctx.moveTo(9, -11); ctx.lineTo(16, -18); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(2, -13); ctx.lineTo(10, -21); ctx.moveTo(10, -11); ctx.lineTo(18, -19); ctx.stroke();
+        } else if (comp.type === 'photodiode') {
+          ctx.strokeStyle = accent;
+          ctx.beginPath(); ctx.moveTo(10, -21); ctx.lineTo(2, -13); ctx.moveTo(18, -19); ctx.lineTo(10, -11); ctx.stroke();
         }
         break;
 
       case 'npn':
       case 'pnp':
-      case 'nmos':
-      case 'pmos':
         ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(-32, 0); ctx.lineTo(-7, 0); ctx.moveTo(-7, -11); ctx.lineTo(-7, 11); ctx.stroke();
         ctx.beginPath(); ctx.moveTo(-7, -6); ctx.lineTo(12, -18); ctx.moveTo(-7, 6); ctx.lineTo(12, 18); ctx.stroke();
+        // Emitter arrow distinguishes NPN vs PNP
+        ctx.fillStyle = fg;
+        ctx.beginPath();
+        if (comp.type === 'npn') {
+          ctx.moveTo(10, 16); ctx.lineTo(2, 15); ctx.lineTo(6, 9);
+        } else {
+          ctx.moveTo(-4, 8); ctx.lineTo(4, 9); ctx.lineTo(0, 15);
+        }
+        ctx.closePath(); ctx.fill();
+        break;
+
+      case 'nmos':
+      case 'pmos':
+        ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-32, 0); ctx.lineTo(-10, 0);
+        ctx.moveTo(-10, -11); ctx.lineTo(-10, 11); // Insulated gate plate
+        ctx.moveTo(-5, -12); ctx.lineTo(-5, -5);
+        ctx.moveTo(-5, -3); ctx.lineTo(-5, 3);
+        ctx.moveTo(-5, 5); ctx.lineTo(-5, 12);
+        ctx.moveTo(-5, -9); ctx.lineTo(12, -9); ctx.lineTo(12, -18);
+        ctx.moveTo(-5, 9); ctx.lineTo(12, 9); ctx.lineTo(12, 18);
+        ctx.stroke();
         break;
 
       case 'lm358':
       case 'comparator':
-        ctx.beginPath(); ctx.moveTo(-22, -20); ctx.lineTo(-22, 20); ctx.lineTo(24, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
-        ctx.font = '700 11px monospace'; ctx.fillStyle = fg; ctx.textAlign = 'left';
-        ctx.fillText('+', -18, -6); ctx.fillText('−', -18, 12);
+        ctx.beginPath(); ctx.moveTo(-22, -21); ctx.lineTo(-22, 21); ctx.lineTo(25, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+        ctx.font = '700 12px monospace'; ctx.fillStyle = fg; ctx.textAlign = 'left';
+        ctx.fillText('+', -18, -5); ctx.fillText('−', -18, 12);
         break;
 
       case 'ground':
         ctx.beginPath();
-        ctx.moveTo(0, -12); ctx.lineTo(0, 4);
-        ctx.moveTo(-14, 4); ctx.lineTo(14, 4);
-        ctx.moveTo(-9, 10); ctx.lineTo(9, 10);
+        ctx.moveTo(0, -14); ctx.lineTo(0, 4);
+        ctx.moveTo(-15, 4); ctx.lineTo(15, 4);
+        ctx.moveTo(-10, 10); ctx.lineTo(10, 10);
         ctx.moveTo(-4, 16); ctx.lineTo(4, 16);
         ctx.stroke();
         break;
@@ -871,9 +1534,20 @@ export class Schematic2DEditor {
       case 'ac_source':
       case 'bench_psu':
       case 'sig_gen':
-        ctx.beginPath(); ctx.arc(0, 0, 18, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-        ctx.font = '700 10px monospace'; ctx.fillStyle = accent; ctx.textAlign = 'center';
+        ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.font = '700 12px monospace'; ctx.fillStyle = accent; ctx.textAlign = 'center';
         ctx.fillText(comp.type === 'ac_source' || comp.type === 'sig_gen' ? '~' : '±V', 0, 4);
+        break;
+
+      case 'dc_motor':
+        ctx.beginPath(); ctx.arc(0, 0, 19, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.font = '700 13px monospace'; ctx.fillStyle = okCol; ctx.textAlign = 'center';
+        ctx.fillText('M', 0, 5);
+        break;
+
+      case 'fuse':
+        ctx.beginPath(); ctx.moveTo(-34, 0); ctx.lineTo(34, 0); ctx.stroke();
+        ctx.strokeRect(-18, -7, 36, 14);
         break;
 
       case 'switch':
@@ -886,7 +1560,7 @@ export class Schematic2DEditor {
       default:
         ctx.fillRect(-26, -18, 52, 36);
         ctx.strokeRect(-26, -18, 52, 36);
-        ctx.font = '600 9.5px monospace'; ctx.fillStyle = fg; ctx.textAlign = 'center';
+        ctx.font = '600 10px monospace'; ctx.fillStyle = fg; ctx.textAlign = 'center';
         ctx.fillText(COMPONENT_CATALOG[comp.type]?.shortCode ?? comp.type.slice(0, 4).toUpperCase(), 0, 4);
         break;
     }
