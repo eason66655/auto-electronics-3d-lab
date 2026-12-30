@@ -247,27 +247,67 @@ export class InstrumentWindowManager {
 
   private positionSmart(m: ManagedWindow): void {
     if (m.docked || m.maximized || window.innerWidth <= 720) return;
+    const hostR = this.hostEl.getBoundingClientRect();
     const hostW = this.hostEl.clientWidth || window.innerWidth;
     const hostH = this.hostEl.clientHeight || window.innerHeight;
     const leftW = this.hostEl.querySelector('#cl-panel-left:not(.collapsed)')?.getBoundingClientRect().width ?? 14;
     const rightW = this.hostEl.querySelector('#cl-inspector-right:not(.collapsed)')?.getBoundingClientRect().width ?? 14;
     const w = m.compact
-      ? (m.spec.id === 'scope' ? 368 : m.spec.id === 'dmm' ? 276 : m.spec.defaultWidth)
+      ? (m.spec.id === 'scope' ? 368 : m.spec.id === 'dmm' ? 284 : m.spec.defaultWidth)
       : m.spec.defaultWidth;
     const minX = Math.round(leftW + 12);
     const maxX = Math.max(minX, Math.round(hostW - rightW - w - 12));
 
-    // Count already-open windows on same alignment to avoid direct overlap
-    let sameSideOpen = 0;
+    // Collect open sibling rects so multi-instruments cascade/tile side-by-side without hiding each other!
+    const openRects: { l: number; t: number; r: number; b: number; align?: string }[] = [];
     for (const other of this.windows.values()) {
-      if (other !== m && !other.winEl.classList.contains('hidden') && other.spec.align === m.spec.align) {
-        sameSideOpen++;
+      if (other !== m && !other.winEl.classList.contains('hidden')) {
+        const or = other.winEl.getBoundingClientRect();
+        openRects.push({
+          l: or.left - hostR.left,
+          t: or.top - hostR.top,
+          r: or.right - hostR.left,
+          b: or.bottom - hostR.top,
+          align: other.spec.align,
+        });
       }
     }
 
     const baseTargetX = m.spec.align === 'right' ? maxX : Math.min(maxX, Math.max(minX, m.spec.defaultLeft));
-    const targetX = Math.max(minX, Math.min(maxX, baseTargetX + (m.spec.align === 'right' ? -sameSideOpen * 26 : sameSideOpen * 26)));
-    const targetY = Math.min(Math.max(48, hostH - 360), m.spec.defaultTop + sameSideOpen * 32);
+    let targetX = baseTargetX;
+    let targetY = Math.min(Math.max(48, hostH - 360), m.spec.defaultTop);
+
+    const collides = (x: number, y: number) =>
+      openRects.some((o) => x < o.r - 12 && x + w > o.l + 12 && y < o.b - 12 && y + 260 > o.t + 12);
+
+    if (collides(targetX, targetY)) {
+      // Try side-by-side slots across the unobstructed middle zone first!
+      const sameSide = openRects.filter((o) => o.align === m.spec.align);
+      const candidates: [number, number][] = [];
+      for (const o of sameSide) {
+        candidates.push([Math.round(o.r + 12), 48]);
+        candidates.push([Math.round(o.l - w - 12), 48]);
+        candidates.push([Math.round(o.r + 12), Math.min(Math.max(48, hostH - 320), Math.round(o.t + 40))]);
+      }
+      candidates.push([Math.round((minX + maxX) * 0.5), 48]);
+      candidates.push([Math.round((minX + maxX) * 0.5), Math.max(48, hostH - 360)]);
+
+      let placed = false;
+      for (const [cx, cy] of candidates) {
+        if (cx >= minX && cx <= maxX && !collides(cx, cy)) {
+          targetX = cx;
+          targetY = cy;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        // Fallback: clean diagonal cascade step that keeps titlebar & readout unobstructed
+        const k = openRects.length;
+        targetX = Math.max(minX, Math.min(maxX, baseTargetX + (m.spec.align === 'right' ? -k * 36 : k * 36)));
+        targetY = Math.min(Math.max(48, hostH - 340), 48 + k * 42);
+      }
+    }
 
     m.winEl.style.left = `${targetX}px`;
     m.winEl.style.top = `${targetY}px`;

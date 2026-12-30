@@ -198,24 +198,20 @@ select:focus-visible,
   padding: 2px 6px !important;
 }
 
-/* ================= 2. ZERO CHINESE SHORT-LABEL WRAPPING (P0 FIX!) ================= */
+/* ================= 2. ZERO CHINESE SHORT-LABEL WRAPPING & FULL VISIBILITY ================= */
 .quick-filter-row,
 #cl-cat-filters,
 #cl-exp-filters,
 #cl-ch-filters {
   display: flex !important;
   flex-direction: row !important;
-  flex-wrap: nowrap !important;
+  flex-wrap: wrap !important;
   align-items: center !important;
-  gap: 5px !important;
-  padding: 7px 8px !important;
-  overflow-x: auto !important;
-  overflow-y: hidden !important;
-  scrollbar-width: none !important;
-  -webkit-overflow-scrolling: touch;
+  gap: 4px !important;
+  padding: 6px 8px !important;
+  overflow: visible !important;
   flex-shrink: 0 !important;
 }
-.quick-filter-row::-webkit-scrollbar { display: none; }
 
 .quick-filter-row .chip-btn,
 .chip-btn {
@@ -223,10 +219,10 @@ select:focus-visible,
   width: auto !important;
   min-width: max-content !important;
   white-space: nowrap !important;
-  height: 28px !important;
-  min-height: 28px !important;
-  padding: 0 10px !important;
-  font-size: 12.5px !important;
+  height: 25px !important;
+  min-height: 25px !important;
+  padding: 0 8px !important;
+  font-size: 12px !important;
   line-height: 1 !important;
   border-radius: var(--rad-sm) !important;
   border-color: transparent !important;
@@ -1393,4 +1389,172 @@ input[type='range']:disabled {
 .kn-xref-empty {
   font-size: 12.5px;
   color: var(--ind-text-3);
+}
+
+/* ================= 12. V3.2 ACCEPTANCE POLISH PASS (1440/1366/1280, DMM, LIGHT CONTRAST) ================= */
+/* Crisp 3x2 DMM Mode Grid + 4-col Action Row — zero overflow inside 336px holster */
+.dmm-hw-holster .dmm-mode-buttons {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 4px !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+
+.dmm-hw-holster .dmm-mode-buttons .seg-btn {
+  width: 100% !important;
+  justify-content: center !important;
+  white-space: nowrap !important;
+  padding: 0 4px !important;
+  font-size: 11.5px !important;
+  height: 26px !important;
+}
+
+.dmm-hw-holster .inst-btn-row {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  gap: 4px !important;
+  width: 100% !important;
+}
+
+.dmm-hw-holster .inst-btn-row .action-btn {
+  white-space: nowrap !important;
+  padding: 0 4px !important;
+  font-size: 11.5px !important;
+  justify-content: center !important;
+  min-width: 0 !important;
+}
+
+/* High-contrast EMS Right Inspector Close Button & Light Theme Headings */
+#btn-close-right {
+  width: 26px !important;
+  height: 26px !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  background: var(--ind-bg-2) !important;
+  border: 1px solid var(--ind-border-strong) !important;
+  border-radius: var(--rad-sm) !important;
+  color: var(--ind-text-1) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  cursor: pointer;
+}
+
+#btn-close-right:hover {
+  background: var(--ind-hover) !important;
+  border-color: var(--ind-accent) !important;
+}
+
+.local-explode-box,
+.local-explode-box .slider-label-row,
+.local-explode-box span,
+.local-explode-box strong {
+  color: var(--ind-text-1) !important;
+}
+
+[data-theme='light'] .local-explode-box {
+  background: var(--ind-bg-2) !important;
+  border: 1px solid var(--ind-border) !important;
+}
+
+[data-theme='light'] .panel-right h2,
+[data-theme='light'] .panel-right h3,
+[data-theme='light'] .panel-right h4,
+[data-theme='light'] .panel-right .detail-head,
+[data-theme='light'] .panel-right .slider-label-row {
+  color: var(--ind-text-1) !important;
+}
+
+/* Ensure all 5 System Nav Tabs + Bottom Dock fit UNCLIPPED at 1440px, 1366px & 1280px! */
+@media (max-width: 1540px) {
+  .hdr-layout-seg {
+    display: none !important;
+  }
+  .brand-sub {
+    display: none !important;
+  }
+  .system-tabs {
+    gap: 2px !important;
+  }
+  .sys-tab {
+    padding: 0 9px !important;
+    font-size: 12.5px !important;
+    gap: 5px !important;
+  }
+  .header-actions {
+    gap: 4px !important;
+  }
+  .hdr-btn {
+    padding: 0 7px !important;
+    font-size: 12px !important;
+  }
+  /* Compact secondary EMS header text labels so all 5 nav tabs NEVER clip at 1440/1366/1280 */
+  #btn-toggle-labels span,
+  #btn-toggle-scope span,
+  #btn-global-thermal span {
+    display: none !important;
+  }
+  .hdr-sim-badge {
+    padding: 0 7px !important;
+    font-size: 11.5px !important;
+  }
+}
+
+@media (max-width: 1460px) {
+  /* EMS & Circuit Bottom Dock sleek spacing so 100% of buttons & power readout stay unclipped at 1440/1366/1280 */
+  .control-dock {
+    padding: 4px 8px !important;
+    gap: 6px !important;
+    overflow-x: auto !important;
+    scrollbar-width: none !important;
+  }
+  .control-dock::-webkit-scrollbar {
+    display: none;
+  }
+  .control-dock .dock-group {
+    gap: 3px !important;
+    flex-shrink: 0 !important;
+  }
+  .control-dock .dock-row {
+    gap: 3px !important;
+  }
+  .control-dock .seg-btn,
+  .control-dock .play-btn {
+    padding: 0 6px !important;
+    font-size: 11.5px !important;
+    height: 25px !important;
+  }
+  .control-dock input[type='range'] {
+    width: 66px !important;
+  }
+  .control-dock .dock-divider {
+    margin: 0 1px !important;
+  }
+  .cl-dock .wire-swatch {
+    width: 14px !important;
+    height: 14px !important;
+  }
+  #cl-wire-style {
+    padding: 0 4px !important;
+    font-size: 11.5px !important;
+  }
+  #cl-footer-power {
+    font-size: 10.5px !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+  .sys-tab {
+    padding: 0 7px !important;
+    font-size: 12px !important;
+  }
+  .career-pill-btn {
+    max-width: 138px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Keep 2D schematic toolbar crisp & compact so it never touches floating Scope */
+.sch2d-hint:empty {
+  display: none !important;
 }

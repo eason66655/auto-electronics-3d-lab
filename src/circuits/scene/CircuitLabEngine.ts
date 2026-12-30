@@ -1458,7 +1458,7 @@ export class CircuitLabEngine {
           } else if (this.analysisMode === 'ac_small_signal' && this.activeAcReport) {
             const role = this.activeAcReport.roles.get(comp.id);
             if (valEl && role && role.visualKind !== 'normal') {
-              valEl.textContent = role.roleTag.slice(0, 14);
+              valEl.textContent = role.roleTag;
             }
           } else if (this.analysisMode === 'power_heat' && rt) {
             if (valEl) {

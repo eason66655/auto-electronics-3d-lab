@@ -170,7 +170,7 @@ export class Schematic2DEditor {
         <button type="button" class="seg-btn hidden" id="sch2d-locate-3d" title="在 3D 实验台中定位并聚焦当前选中元件">3D 定位</button>
         <span class="sch2d-sep"></span>
         <button type="button" class="seg-btn" id="sch2d-opts-btn" title="2D 原理图显示选项（网格、字体、线宽、标注）">显示设置</button>
-        <span class="sch2d-hint" id="sch2d-status">双击元件在 3D 定位 · 点引脚连线 · 右键平移</span>
+        <span class="sch2d-hint" id="sch2d-status"></span>
       </div>
       <div class="sch2d-opts-pop hidden" id="sch2d-opts-pop">
         <div class="sch2d-opt-row">

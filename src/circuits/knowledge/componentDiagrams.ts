@@ -568,14 +568,14 @@ export function getInternalStructureSvg(type: ComponentType): string {
       `);
     case 'lm358':
       return wrap(`
-        <rect x="20" y="34" width="54" height="44" rx="5" fill="rgba(56,189,248,0.18)" stroke="#38bdf8"/>
-        <rect x="92" y="34" width="56" height="44" rx="5" fill="rgba(245,158,11,0.18)" stroke="#f59e0b"/>
-        <rect x="166" y="34" width="54" height="44" rx="5" fill="rgba(34,197,94,0.18)" stroke="#22c55e"/>
-        <line x1="74" y1="56" x2="92" y2="56" stroke="#cbd5e1" stroke-width="2"/><line x1="148" y1="56" x2="166" y2="56" stroke="#cbd5e1" stroke-width="2"/>
-        <text x="47" y="54" text-anchor="middle" fill="#e2e8f0" font-size="10">差分输入级</text><text x="47" y="68" text-anchor="middle" fill="#7dd3fc" font-size="9">高阻抑零漂</text>
-        <text x="120" y="54" text-anchor="middle" fill="#e2e8f0" font-size="10">高增益中间级</text><text x="120" y="68" text-anchor="middle" fill="#fcd34d" font-size="9">Aol≈100dB</text>
-        <text x="193" y="54" text-anchor="middle" fill="#e2e8f0" font-size="10">推挽输出级</text><text x="193" y="68" text-anchor="middle" fill="#86efac" font-size="9">低输出阻抗</text>
-        <text x="120" y="102" text-anchor="middle" fill="#cbd5e1" font-size="10">DIP-8 内含双独立运放，深度负反馈决定闭环增益</text>
+        <rect x="8" y="32" width="68" height="46" rx="5" fill="rgba(56,189,248,0.18)" stroke="#38bdf8"/>
+        <rect x="86" y="32" width="68" height="46" rx="5" fill="rgba(245,158,11,0.18)" stroke="#f59e0b"/>
+        <rect x="164" y="32" width="68" height="46" rx="5" fill="rgba(34,197,94,0.18)" stroke="#22c55e"/>
+        <line x1="76" y1="55" x2="86" y2="55" stroke="#cbd5e1" stroke-width="2"/><line x1="154" y1="55" x2="164" y2="55" stroke="#cbd5e1" stroke-width="2"/>
+        <text x="42" y="52" text-anchor="middle" fill="#e2e8f0" font-size="9">差分输入级</text><text x="42" y="66" text-anchor="middle" fill="#7dd3fc" font-size="8.5">高阻抑零漂</text>
+        <text x="120" y="52" text-anchor="middle" fill="#e2e8f0" font-size="9">高增益中间级</text><text x="120" y="66" text-anchor="middle" fill="#fcd34d" font-size="8.5">Aol≈100dB</text>
+        <text x="198" y="52" text-anchor="middle" fill="#e2e8f0" font-size="9">推挽输出级</text><text x="198" y="66" text-anchor="middle" fill="#86efac" font-size="8.5">低输出阻抗</text>
+        <text x="120" y="102" text-anchor="middle" fill="#cbd5e1" font-size="9.5">DIP-8 内含双独立运放，深度负反馈决定闭环增益</text>
       `);
     case 'ne555':
       return wrap(`

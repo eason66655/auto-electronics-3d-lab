@@ -892,7 +892,7 @@ export class CircuitLabController {
 
   private mountFloatingToolWindows(): void {
     const specs: { id: FloatingToolId; title: string; sub?: string; x: number; y: number; w: number; align?: 'left' | 'right'; compact?: boolean }[] = [
-      { id: 'dmm', title: '数字万用表', sub: 'AL-87V DMM', x: 266, y: 48, w: 304, align: 'left', compact: true },
+      { id: 'dmm', title: '数字万用表', sub: 'AL-87V DMM', x: 266, y: 48, w: 336, align: 'left', compact: true },
       { id: 'scope', title: '双通道数字示波器', sub: 'DSO-2100', x: 740, y: 48, w: 544, align: 'right', compact: true },
       { id: 'psu', title: '直流稳压电源', sub: 'DC PSU', x: 266, y: 392, w: 296, align: 'left', compact: true },
       { id: 'gen', title: '函数信号发生器', sub: 'FUNC GEN', x: 740, y: 392, w: 312, align: 'right', compact: true },

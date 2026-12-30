@@ -205,16 +205,20 @@ export class RotaryKnob<T = number | string> {
     this.dialEl.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
         e.preventDefault();
+        e.stopPropagation();
         this.stepDelta(1);
       } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        e.stopPropagation();
         this.stepDelta(-1);
       } else if (e.key === 'Home') {
         e.preventDefault();
+        e.stopPropagation();
         if (this.opts.steps) this.setValue(this.opts.steps[0].value, true);
         else this.setValue((this.opts.min ?? 0) as unknown as T, true);
       } else if (e.key === 'End') {
         e.preventDefault();
+        e.stopPropagation();
         if (this.opts.steps) this.setValue(this.opts.steps[this.opts.steps.length - 1].value, true);
         else this.setValue((this.opts.max ?? 10) as unknown as T, true);
       }
